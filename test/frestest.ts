@@ -1,0 +1,55 @@
+// Fresemotoren mot fasiten Innovex (ordre 310278): 4000 mm, PVC hvit 19 mm,
+// plater 1560 x 1220. Kjoeres fra test/: npx tsx frestest.ts
+import { readFileSync } from "fs";
+import { planleggFres, FRES_GEO } from "../src/fres.ts";
+import { byggFresFiler } from "../src/frespdf.ts";
+import { prisFres } from "../src/frespris.ts";
+import { arealMp, buffer, diff, avstand, union } from "../src/fresgeo.ts";
+
+async function main() {
+let feil = 0;
+const sjekk = (ok: boolean, tekst: string) => { console.log(`${ok ? "ok  " : "FEIL"} ${tekst}`); if (!ok) feil++; };
+const plate = { kode: "850500", navn: "PVC hvit 19mm", lengde: 1560, bredde: 1220, pass: 3, mmPerS: 60 };
+const b = { pdf: new Uint8Array(readFileSync("innovex.pdf")), breddeMm: 4000, plate, ordrenr: "999999", produkt: "Logo", foliekode: "3165-215" };
+const t0 = Date.now();
+const j = await planleggFres(b);
+console.log(`utlegg ${Date.now() - t0} ms`);
+sjekk(j.deler.length === 8, `8 objekter (ikon + INNOVEX), fikk ${j.deler.length}`);
+sjekk(j.deler.filter((d) => d.print).length === 1, "bare ikonet har print");
+sjekk(j.plater.length === 2, `to plater, fikk ${j.plater.length}`);
+const siste = j.plater[j.plater.length - 1].plasseringer;
+const nAreal = j.deler.filter((d) => !d.print).map((d) => d.areal).sort((a, c) => a - c);
+const erN = siste.length === 1 && j.deler.filter((d) => Math.abs(d.areal - j.deler[siste[0].del]?.areal) < 1).length === 2;
+sjekk(erN, `plate 2 har bare en N (${siste.map((p) => j.deler[p.del]?.navn).join(",")})`);
+sjekk(j.advarsler.length === 0, `ingen advarsler: ${j.advarsler.join(" | ")}`);
+const [tx0, ty0, tx1, ty1] = j.thru!;
+sjekk(Math.abs(tx1 - tx0 - 1012.7) < 1 && Math.abs(ty1 - ty0 - 871.6) < 1, `thru ${(tx1 - tx0).toFixed(1)} x ${(ty1 - ty0).toFixed(1)} (fasit 1012,7 x 871,6)`);
+for (const [i, p] of j.plater.entries()) {
+  if (!p.felt) continue;
+  sjekk(p.felt.length === 1, `plate ${i + 1}: FJERN MEG-feltet er ett stykke (${p.felt.length})`);
+  const op = buffer(buffer(p.felt, -FRES_GEO.feltMin / 2 + 0.02, false), FRES_GEO.feltMin / 2 - 0.02, false);
+  const tynt = arealMp(diff(p.felt, op));
+  sjekk(tynt < 1, `plate ${i + 1}: feltet er minst 5 mm overalt (rest ${tynt.toFixed(2)} mm²)`);
+  const d = avstand(p.felt, buffer(j.gruppe!, FRES_GEO.bleed));
+  sjekk(d >= FRES_GEO.feltTilBleed - 0.05, `plate ${i + 1}: feltet ${d.toFixed(2)} mm fra utfallende`);
+  sjekk(!!p.tekst, `plate ${i + 1}: FJERN MEG-tekst ${p.tekstStr?.toFixed(1)} mm`);
+}
+const filer = await byggFresFiler(b, j);
+const navn = filer.map((f) => f.navn);
+console.log(navn.join("\n"));
+sjekk(navn.includes("999999 Logo Print+kiss+thru 3165-215 1 stk 100%.pdf"), "printfil med fasitnavn");
+sjekk(navn.includes("999999 Logo Fres PVC hvit 19mm del 2 av 2 1 stk 100%.pdf"), "fresefil del 2 av 2");
+for (const f of filer) {
+  const s = new TextDecoder("latin1").decode(f.data);
+  sjekk(!/\/Subtype\s*\/Form/.test(s), `${f.navn}: ingen Form XObject`);
+}
+const pris = prisFres(j, plate, { antall: 1, fals: false });
+const h = pris.arbeid.find((a) => a.navn.startsWith("Håndtering"))!;
+sjekk(Math.abs(h.min - 10) < 1, `håndtering ${h.min.toFixed(1)} min (Innovex ca. 10)`);
+console.log(`maskin ${pris.maskinMin.toFixed(1)} min, arbeid ${pris.arbeidMin.toFixed(1)} min, inn ${pris.innpris.toFixed(0)}, ut ${pris.utpris.toFixed(0)}, DG ${(pris.dg * 100).toFixed(1)} %`);
+const falt = prisFres(j, plate, { antall: 1, fals: true });
+sjekk(falt.utpris > pris.utpris, `fals gir hoeyere pris (${(falt.utpris - pris.utpris).toFixed(0)} kr)`);
+if (feil) { console.log(`${feil} feil`); process.exit(1); }
+console.log("alt ok");
+}
+main();

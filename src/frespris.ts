@@ -1,0 +1,111 @@
+/**
+ * Prisgrunnlag for fres med print. Maskintid og arbeidstid holdes hver for seg
+ * og prises med hver sin sats (Eirik 26.11.2026). Alle satser er data, ingen
+ * staar fast i koden: standardverdiene under er utgangspunktet til de ligger i
+ * SignHub-databasen (maskiner, operasjoner, komponentvarer, volumtrapp).
+ */
+import type { FresJobb } from "./fres.ts";
+import { fresTall } from "./fres.ts";
+
+export interface FresSatser {
+  plateInnprisM2: number;        // komponentvaren, kr/m2
+  maskinTimekost: number;        // fresen, kr/t selvkost
+  arbeidTimekost: number;        // 860100, kr/t
+  paaslagPlate: number;          // 1.0 = 100 %
+  paaslagRest: number;           // resten av platebredden
+  paaslagMaskin: number;
+  paaslagArbeid: number;
+  oppstartMin: number;           // finne plate, fil, oppsett
+  plateByttMin: number;
+  appliseringOppstartMin: number;  // operasjon 7
+  appliseringMinPerM2: number;
+  haandteringMinPerObjekt: number;
+  haandteringMinPerOA: number;     // per objekt og per cm/cm2
+  betjeningAndel: number;          // andel av maskintiden som er arbeid
+  tomgangFaktor: number;           // luftkutt, inn- og utkjoering
+  falsMmPerS: number;
+  printTrapp: [number, number][];  // [fra m2, kr/m2] utpris (110100)
+  printInnprisM2: number;
+  oppstartPrintUt: number;         // 270100
+  oppstartPrintInn: number;
+  overhead: number;                // bare til DG
+}
+
+/**
+ * Maskinkost per time: leasing MultiCam 3304 (Nordea Finans 11894726,
+ * 12 304 kr/mnd = 147 648 kr/aar) pluss anslag verktoey 15 000, vedlikehold
+ * 15 000, stroem 5 000, forsikring 3 000 = 185 648 kr/aar, delt paa 230 timer
+ * (1 time per dag, Eirik 26.11.2026) = 807 kr/t, rundet til 810.
+ */
+export const STD_SATSER: FresSatser = {
+  plateInnprisM2: 625.92,
+  maskinTimekost: 810,
+  arbeidTimekost: 561,
+  paaslagPlate: 1.0,
+  paaslagRest: 0.3,
+  paaslagMaskin: 1.0,
+  paaslagArbeid: 0.5,
+  oppstartMin: 15,
+  plateByttMin: 10,
+  appliseringOppstartMin: 2,
+  appliseringMinPerM2: 1,
+  haandteringMinPerObjekt: 0.35,
+  haandteringMinPerOA: 5,
+  betjeningAndel: 0.25,
+  tomgangFaktor: 1.1,
+  falsMmPerS: 45,
+  printTrapp: [[0, 951.7], [1, 856.5], [5, 571.0], [25, 475.9], [50, 428.3]],
+  printInnprisM2: 120,
+  oppstartPrintUt: 390,
+  oppstartPrintInn: 260,
+  overhead: 1.5,
+};
+
+export interface PrisLinje { navn: string; detalj: string; mengde: string; inn: number; ut: number; type: "material" | "maskin" | "arbeid"; }
+export interface FresPris {
+  linjer: PrisLinje[];
+  maskinMin: number; arbeidMin: number;
+  arbeid: { navn: string; min: number }[];
+  innpris: number; utpris: number; innprisOverhead: number; dg: number;
+  tall: ReturnType<typeof fresTall>;
+}
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+
+export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde: number; falsMmPerS?: number }, valg: { antall: number; fals: boolean }, s: FresSatser = STD_SATSER): FresPris {
+  const t = fresTall(j, valg.antall);
+  const linjer: PrisLinje[] = [];
+  // plate: brukt lengde x full bredde, resten av bredden med lavere paaslag
+  j.plater.forEach((pl, i) => {
+    const L = Math.ceil(pl.brukt[0] / 10) * 10, Hb = Math.min(p.bredde, Math.ceil(pl.brukt[1] / 10) * 10);
+    const a = (L * Hb) / 1e6, rest = (L * (p.bredde - Hb)) / 1e6;
+    const tag = j.plater.length > 1 ? ` ${i + 1}` : "";
+    linjer.push({ navn: `Plate${tag}`, detalj: `${L} x ${Hb} mm`, mengde: `${a.toFixed(3)} m²`, inn: a * s.plateInnprisM2, ut: a * s.plateInnprisM2 * (1 + s.paaslagPlate), type: "material" });
+    if (rest > 0.0005) linjer.push({ navn: `Plate${tag}, resten av bredden`, detalj: `${L} x ${p.bredde - Hb} mm`, mengde: `${rest.toFixed(3)} m²`, inn: rest * s.plateInnprisM2, ut: rest * s.plateInnprisM2 * (1 + s.paaslagRest), type: "material" });
+  });
+  if (t.printM2 > 0) {
+    const trinn = [...s.printTrapp].sort((a, b) => a[0] - b[0]).filter(([fra]) => t.printM2 >= fra).pop() ?? s.printTrapp[0];
+    linjer.push({ navn: "Print 3165-215", detalj: `${trinn[1]} kr/m² (trinn fra ${trinn[0]} m²)`, mengde: `${t.printM2.toFixed(3)} m²`, inn: t.printM2 * s.printInnprisM2, ut: t.printM2 * trinn[1], type: "material" });
+    linjer.push({ navn: "Oppstart print", detalj: "270100", mengde: "1", inn: s.oppstartPrintInn, ut: s.oppstartPrintUt, type: "material" });
+  }
+  // maskintid
+  const fresMin = (t.omkretsM * 1000 * p.pass / p.mmPerS / 60) * s.tomgangFaktor;
+  const falsV = p.falsMmPerS ?? s.falsMmPerS;
+  const falsMin = valg.fals ? (t.utvendigM * 1000 / falsV / 60) * s.tomgangFaktor : 0;
+  const maskinMin = fresMin + falsMin;
+  linjer.push({ navn: "Maskintid fres", detalj: `${t.omkretsM.toFixed(2)} m x ${p.pass} pass / ${p.mmPerS} mm/s`, mengde: `${r1(fresMin)} min`, inn: fresMin / 60 * s.maskinTimekost, ut: fresMin / 60 * s.maskinTimekost * (1 + s.paaslagMaskin), type: "maskin" });
+  if (valg.fals) linjer.push({ navn: "Maskintid fals", detalj: `${t.utvendigM.toFixed(2)} m / ${falsV} mm/s, 18 000 rpm`, mengde: `${r1(falsMin)} min`, inn: falsMin / 60 * s.maskinTimekost, ut: falsMin / 60 * s.maskinTimekost * (1 + s.paaslagMaskin), type: "maskin" });
+  // arbeidstid
+  const arbeid = [
+    { navn: "Oppstart (plate, fil, oppsett)", min: s.oppstartMin },
+    { navn: `Platebytte (${j.plater.length - 1} stk)`, min: s.plateByttMin * (j.plater.length - 1) },
+    { navn: `Håndtering (${t.objekter} objekter, O/A ${t.oa.toFixed(3)})`, min: t.objekter * (s.haandteringMinPerObjekt + s.haandteringMinPerOA * t.oa) },
+    { navn: `Betjening (${Math.round(s.betjeningAndel * 100)} % av maskintiden)`, min: s.betjeningAndel * maskinMin },
+  ];
+  if (t.printM2 > 0) arbeid.splice(2, 0, { navn: `Applisering folie (${t.printM2.toFixed(2)} m²)`, min: s.appliseringOppstartMin + s.appliseringMinPerM2 * t.printM2 });
+  const arbeidMin = arbeid.reduce((a, b) => a + b.min, 0);
+  linjer.push({ navn: "Arbeidstid", detalj: `${s.arbeidTimekost} kr/t (860100)`, mengde: `${r1(arbeidMin)} min`, inn: arbeidMin / 60 * s.arbeidTimekost, ut: arbeidMin / 60 * s.arbeidTimekost * (1 + s.paaslagArbeid), type: "arbeid" });
+  const innpris = linjer.reduce((a, l) => a + l.inn, 0), utpris = linjer.reduce((a, l) => a + l.ut, 0);
+  const innprisOverhead = innpris * s.overhead;
+  return { linjer, maskinMin, arbeidMin, arbeid, innpris, utpris, innprisOverhead, dg: utpris > 0 ? (utpris - innprisOverhead) / utpris : 0, tall: t };
+}

@@ -4,3 +4,4 @@ node_modules/
 test/mfL_*.pdf
 test/fv_*.png
 test/senter.pdf
+.dbg/

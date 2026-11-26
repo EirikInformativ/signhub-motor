@@ -1,0 +1,341 @@
+/**
+ * Filene fra fresemotoren: printfila (Colorado + Summa) og fresefilene
+ * (MultiCam). Reglene staar i skillen fresefil-print.
+ *
+ * Printfila bygges av originalens eget innhold, slik at gradienter, blanding
+ * og farger staar som designeren lagde dem. Form XObjects legges inn i
+ * strommen (ingen skjulte BBox-klipp), og det utfallende lages som en kopi av
+ * innholdet under originalen der hver fylt bane og hver klippebane er utvidet
+ * 2 mm. Hver flate faar da sin egen farge ut over kanten, ogsaa gradientene.
+ */
+import * as clipperModul from "clipper-lib";
+import {
+  PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFString, decodePDFRawStream,
+} from "pdf-lib";
+import { separasjon } from "./skjaereform.ts";
+import { FRES_GEO, type FresBestilling, type FresJobb } from "./fres.ts";
+import { bbox, type Pt } from "./fresgeo.ts";
+import type { MultiPoly } from "./pdfbaner.ts";
+const ClipperLib: any = (clipperModul as any).default ?? clipperModul;
+
+const PT = 72 / 25.4;
+const f = (n: number) => (Math.abs(n) < 5e-5 ? "0" : n.toFixed(4).replace(/\.?0+$/, ""));
+
+function tekst(obj: any): string {
+  try {
+    if (obj instanceof PDFRawStream) return new TextDecoder("latin1").decode(decodePDFRawStream(obj).decode());
+    if (obj?.getContents) return new TextDecoder("latin1").decode(obj.getContents());
+  } catch { /* */ }
+  return "";
+}
+const latin1 = (s: string) => { const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i) & 255; return u; };
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/* ------------------------------------------------------------------ */
+/* Form XObjects inn i strommen                                         */
+/* ------------------------------------------------------------------ */
+
+const KAT = ["ExtGState", "ColorSpace", "Pattern", "Shading", "Font", "XObject", "Properties"];
+
+function flatut(doc: PDFDocument, innhold: string, res: PDFDict | undefined, pre: string,
+                ut: Map<string, PDFDict>, dybde: number): string {
+  if (!res) return innhold;
+  let s = innhold;
+  for (const kat of KAT) {
+    const d = res.lookup(PDFName.of(kat));
+    if (!(d instanceof PDFDict)) continue;
+    for (const key of d.keys()) {
+      const navn = key.asString().slice(1);
+      const raa = d.get(key)!;
+      const verdi: any = d.lookup(key);
+      const re = new RegExp(`/${esc(navn)}(?=[\\s/\\[\\]<>()]|$)`, "g");
+      if (kat === "XObject" && String(verdi?.dict?.lookup(PDFName.of("Subtype"))) === "/Form" && dybde < 8) {
+        const fd: PDFDict = verdi.dict;
+        const m = fd.lookup(PDFName.of("Matrix"));
+        const mat = m instanceof PDFArray ? m.asArray().map((x: any) => (x as PDFNumber).asNumber()) : [1, 0, 0, 1, 0, 0];
+        const r2 = fd.lookup(PDFName.of("Resources"));
+        let inn = flatut(doc, tekst(verdi), r2 instanceof PDFDict ? r2 : res, `${pre}f${dybde}${navn}_`, ut, dybde + 1);
+        inn = inn.replace(/\/[^\s/\[\]<>()]+\s+gs\b/g, " ");   // ytre gs gjelder
+        s = s.replace(new RegExp(`/${esc(navn)}\\s+Do\\b`, "g"), ` q ${mat.map(f).join(" ")} cm\n${inn}\n Q `);
+        continue;
+      }
+      const nytt = `${pre}${navn}`;
+      if (!ut.has(kat)) ut.set(kat, doc.context.obj({}));
+      ut.get(kat)!.set(PDFName.of(nytt), raa);
+      if (nytt !== navn) s = s.replace(re, `/${nytt}`);
+    }
+  }
+  return s;
+}
+
+/* ------------------------------------------------------------------ */
+/* Utfallende: innholdet med hver flate utvidet                         */
+/* ------------------------------------------------------------------ */
+
+const TOK = /\s*(%[^\r\n]*|\/[^\s/\[\]<>(){}%]*|\((?:\\.|[^\\()]|\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\))*\)|<<|>>|<[0-9A-Fa-f\s]*>|\[|\]|\{|\}|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[A-Za-z'"*][A-Za-z0-9'"*]*)/y;
+const S = 1000;
+
+function flatKurve(a: Pt, b: Pt, c: Pt, d: Pt, ut: Pt[]) {
+  for (let i = 1; i <= 12; i++) {
+    const t = i / 12, u = 1 - t;
+    ut.push([u * u * u * a[0] + 3 * u * u * t * b[0] + 3 * u * t * t * c[0] + t * t * t * d[0],
+             u * u * u * a[1] + 3 * u * u * t * b[1] + 3 * u * t * t * c[1] + t * t * t * d[1]]);
+  }
+}
+
+function utvid(ringer: Pt[][], evenodd: boolean, d: number): string {
+  const c = new ClipperLib.Clipper();
+  const paths = ringer.filter((r) => r.length > 2).map((r) => r.map(([x, y]) => ({ X: Math.round(x * S), Y: Math.round(y * S) })));
+  if (!paths.length) return "";
+  c.AddPaths(paths, ClipperLib.PolyType.ptSubject, true);
+  const fl: any[] = [];
+  const ft = evenodd ? ClipperLib.PolyFillType.pftEvenOdd : ClipperLib.PolyFillType.pftNonZero;
+  c.Execute(ClipperLib.ClipType.ctUnion, fl, ft, ft);
+  const co = new ClipperLib.ClipperOffset(2, 0.02 * S);
+  co.AddPaths(fl, ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
+  const res: any[] = [];
+  co.Execute(res, d * S);
+  return res.map((p: any[]) => p.map((q, i) => `${f(q.X / S)} ${f(q.Y / S)} ${i ? "l" : "m"}`).join("\n") + "\nh").join("\n");
+}
+
+/** dMm: utfallende i mm; kPt: mm per enhet i innholdets ytre koordinater. Gir null hvis innholdet ikke lar seg lese. */
+export function utfallende(innhold: string, dMm: number, kPt: number): string | null {
+  const ut: string[] = [];
+  let ops: string[] = [];
+  let ctm = [1, 0, 0, 1, 0, 0];
+  const stakk: number[][] = [];
+  let bane: Pt[][] = [], cur: Pt | null = null, start: Pt | null = null, baneTekst = "", klipp: "" | "W" | "W*" = "";
+  let iTekst = false;
+  TOK.lastIndex = 0;
+  while (TOK.lastIndex < innhold.length) {
+    const pos = TOK.lastIndex;
+    const m = TOK.exec(innhold);
+    if (!m) { if (/^\s*$/.test(innhold.slice(pos))) break; (globalThis as any).__utfFeil = innhold.slice(pos, pos + 40); return null; }
+    const t = m[1];
+    if (t[0] === "%") continue;
+    if (/^[A-Za-z'"*]/.test(t) && t !== "true" && t !== "false" && t !== "null") {
+      const n = ops.map(Number);
+      const linje = ops.join(" ") + (ops.length ? " " : "") + t;
+      ops = [];
+      if (t === "BI") return null;
+      if (iTekst) { ut.push(linje); if (t === "ET") iTekst = false; continue; }
+      switch (t) {
+        case "BT": iTekst = true; ut.push(linje); break;
+        case "q": stakk.push([...ctm]); ut.push(linje); break;
+        case "Q": ctm = stakk.pop() ?? [1, 0, 0, 1, 0, 0]; ut.push(linje); break;
+        case "cm": {
+          const [a, b, c, d, e, g] = n, [A, Bb, C, D, E, F] = ctm;
+          ctm = [a * A + b * C, a * Bb + b * D, c * A + d * C, c * Bb + d * D, e * A + g * C + E, e * Bb + g * D + F];
+          ut.push(linje); break;
+        }
+        case "m": cur = start = [n[0], n[1]]; bane.push([cur]); baneTekst += linje + "\n"; break;
+        case "l": cur = [n[0], n[1]]; bane[bane.length - 1]?.push(cur); baneTekst += linje + "\n"; break;
+        case "c": case "v": case "y": {
+          if (!cur) return null;
+          const p = t === "c" ? [[n[0], n[1]], [n[2], n[3]], [n[4], n[5]]] : t === "v" ? [cur, [n[0], n[1]], [n[2], n[3]]] : [[n[0], n[1]], [n[2], n[3]], [n[2], n[3]]];
+          flatKurve(cur, p[0] as Pt, p[1] as Pt, p[2] as Pt, bane[bane.length - 1]);
+          cur = p[2] as Pt; baneTekst += linje + "\n"; break;
+        }
+        case "re": {
+          const [x, y, w, h] = n; bane.push([[x, y], [x + w, y], [x + w, y + h], [x, y + h]]); cur = start = [x, y];
+          baneTekst += linje + "\n"; break;
+        }
+        case "h": if (start) cur = start; baneTekst += linje + "\n"; break;
+        case "W": case "W*": klipp = t; break;
+        case "n": case "f": case "F": case "f*": case "B": case "B*": case "b": case "b*": case "S": case "s": {
+          const skala = Math.sqrt(Math.abs(ctm[0] * ctm[3] - ctm[1] * ctm[2])) || 1;
+          const d = dMm / (kPt * skala);
+          const fyll = t !== "n" && t !== "S" && t !== "s";
+          if (klipp) ut.push(utvid(bane, klipp === "W*", d) + "\nW n");
+          if (fyll) ut.push(utvid(bane, t.endsWith("*"), d) + "\nf");
+          else if (t === "S" || t === "s") ut.push(baneTekst + t);
+          bane = []; baneTekst = ""; klipp = ""; cur = start = null;
+          break;
+        }
+        default: ut.push(linje);
+      }
+      continue;
+    }
+    ops.push(t);
+  }
+  return ut.join("\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Felles                                                               */
+/* ------------------------------------------------------------------ */
+
+function ocg(doc: PDFDocument, navn: string): PDFRef {
+  return doc.context.register(doc.context.obj({ Type: "OCG", Name: PDFString.of(navn) }));
+}
+function ringOps(mp: MultiPoly, kunYtre?: boolean, kunHull?: boolean): string {
+  let s = "";
+  for (const p of mp) p.forEach((r, i) => {
+    if ((kunYtre && i > 0) || (kunHull && i === 0)) return;
+    s += r.map(([x, y], j) => `${f(x)} ${f(y)} ${j ? "l" : "m"}`).join("\n") + "\nh\n";
+  });
+  return s;
+}
+function sirkelOps(x: number, y: number, r: number): string {
+  const k = 0.5523 * r;
+  return `${f(x + r)} ${f(y)} m ${f(x + r)} ${f(y + k)} ${f(x + k)} ${f(y + r)} ${f(x)} ${f(y + r)} c ` +
+    `${f(x - k)} ${f(y + r)} ${f(x - r)} ${f(y + k)} ${f(x - r)} ${f(y)} c ` +
+    `${f(x - r)} ${f(y - k)} ${f(x - k)} ${f(y - r)} ${f(x)} ${f(y - r)} c ` +
+    `${f(x + k)} ${f(y - r)} ${f(x + r)} ${f(y - k)} ${f(x + r)} ${f(y)} c h\n`;
+}
+function settOCProperties(doc: PDFDocument, oc: PDFRef[]) {
+  doc.catalog.set(PDFName.of("OCProperties"), doc.context.obj({
+    OCGs: oc, D: doc.context.obj({ Order: oc, ON: oc, OFF: [], BaseState: PDFName.of("ON") }),
+  }));
+}
+export function filnavnDel(s: string) {
+  return s.replace(/[æÆ]/g, (c) => (c === "æ" ? "ae" : "Ae")).replace(/[øØ]/g, (c) => (c === "ø" ? "o" : "O"))
+    .replace(/[åÅ]/g, (c) => (c === "å" ? "a" : "A")).replace(/[\\/:*?"<>|]/g, "-").trim();
+}
+
+/* ------------------------------------------------------------------ */
+/* Printfila                                                            */
+/* ------------------------------------------------------------------ */
+
+export interface FresFil { navn: string; data: Uint8Array; beskrivelse: string; }
+
+export async function byggPrintfil(b: FresBestilling, j: FresJobb, plateNr: number): Promise<Uint8Array> {
+  const p = j.plater[plateNr];
+  const [tx0, ty0, tx1, ty1] = j.thru!;
+  const h = 0.125;
+  const W = (tx1 - tx0) * PT + 2 * h, H = (ty1 - ty0) * PT + 2 * h;
+  const doc = await PDFDocument.load(b.pdf, { ignoreEncryption: true, updateMetadata: false });
+  while (doc.getPageCount() > 1) doc.removePage(1);
+  const page: any = doc.getPage(0).node;
+  let raa = "";
+  const c = page.Contents();
+  if (c instanceof PDFArray) for (const r of c.asArray()) raa += tekst(doc.context.lookup(r)) + "\n";
+  else if (c) raa += tekst(c);
+  const nyeRes = new Map<string, PDFDict>();
+  let innhold = flatut(doc, raa, page.Resources(), "", nyeRes, 0);
+  // valgfritt innhold og tegneflatens klipp ut
+  innhold = innhold.replace(/\/OC\s*\/[^\s/\[\]<>()]+\s*BDC/g, "/P BMC");
+  const mb = page.lookup(PDFName.of("MediaBox"));
+  if (mb instanceof PDFArray) {
+    const v = mb.asArray().map((x: any) => x.asNumber());
+    const re = new RegExp(`${v[0]}\\s+${v[1]}\\s+${v[2] - v[0]}\\.?0*\\s+${v[3] - v[1]}\\.?0*\\s+re\\s+W\\*?\\s+n`);
+    innhold = innhold.replace(re, "");
+  }
+  const kPt = j.k;
+  const ut = utfallende(innhold, FRES_GEO.bleed, kPt);
+
+  const cm = `${f(kPt * PT)} 0 0 ${f(kPt * PT)} ${f((-j.X0 * kPt - tx0) * PT + h)} ${f((-j.Y0 * kPt - ty0) * PT + h)} cm`;
+  const mmCm = `${f(PT)} 0 0 ${f(PT)} ${f(-tx0 * PT + h)} ${f(-ty0 * PT + h)} cm`;
+  const lw = (pt: number) => f(pt / PT);
+  const [ocReg, ocKiss, ocThru, ocPrint] = ["Regmarks", "Kiss-cut", "Thru-cut", "Print"].map((n) => ocg(doc, n));
+  let s = `/OC /Lprint BDC\n`;
+  if (ut) s += `q ${cm}\n${ut}\nQ\n`;
+  s += `q ${cm}\n${innhold}\nQ\n`;
+  if (p.felt?.length) s += `q ${mmCm}\n0 0 1 0 k\n${ringOps(p.felt)}f*\nQ\n`;
+  if (p.tekst) s += `q ${mmCm}\n0 0 0 1 k\n${p.tekst}f\nQ\n`;
+  s += `EMC\n/OC /Lreg BDC\nq ${mmCm}\n0 0 0 1 k\n${j.merkerLokalt.map(([x, y]) => sirkelOps(x, y, FRES_GEO.regR)).join("")}f\nQ\nEMC\n`;
+  if (p.kiss?.length) {
+    s += `/OC /Lkiss BDC\nq ${mmCm}\n/CSc CS 1 SCN ${lw(0.25)} w 1 j 1 J\n`;
+    for (const l of p.kiss) s += l.map(([x, y], i) => `${f(x)} ${f(y)} ${i ? "l" : "m"}`).join("\n") + "\nS\n";
+    s += `Q\nEMC\n`;
+  }
+  s += `/OC /Lthru BDC\nq ${mmCm}\n/CSt CS 1 SCN ${lw(0.25)} w 0 j\n${f(tx0)} ${f(ty0)} ${f(tx1 - tx0)} ${f(ty1 - ty0)} re S\nQ\nEMC\n`;
+
+  const res = doc.context.obj({});
+  for (const [kat, d] of nyeRes) res.set(PDFName.of(kat), d);
+  let cs = res.lookup(PDFName.of("ColorSpace")) as PDFDict | undefined;
+  if (!(cs instanceof PDFDict)) { cs = doc.context.obj({}); res.set(PDFName.of("ColorSpace"), cs); }
+  cs.set(PDFName.of("CSt"), separasjon(doc, "Through", [1, 0, 0, 0]));
+  cs.set(PDFName.of("CSc"), separasjon(doc, "CutContour", [0, 1, 0, 0]));
+  let pr = res.lookup(PDFName.of("Properties")) as PDFDict | undefined;
+  if (!(pr instanceof PDFDict)) { pr = doc.context.obj({}); res.set(PDFName.of("Properties"), pr); }
+  pr.set(PDFName.of("Lprint"), ocPrint); pr.set(PDFName.of("Lreg"), ocReg);
+  pr.set(PDFName.of("Lkiss"), ocKiss); pr.set(PDFName.of("Lthru"), ocThru);
+  page.set(PDFName.of("Resources"), res);
+  const str = doc.context.flateStream(latin1(s));
+  page.set(PDFName.of("Contents"), doc.context.register(str));
+  for (const k of ["MediaBox", "CropBox", "TrimBox", "ArtBox", "BleedBox"]) page.set(PDFName.of(k), doc.context.obj([0, 0, W, H]));
+  for (const k of ["PieceInfo", "Metadata", "Thumb", "Annots"]) page.delete(PDFName.of(k));
+  for (const k of ["PieceInfo", "Metadata", "OCProperties"]) doc.catalog.delete(PDFName.of(k));
+  settOCProperties(doc, [ocReg, ocKiss, ocThru, ocPrint]);
+  const navn = `${b.ordrenr} ${b.produkt ?? "Logo"}`;
+  doc.setTitle(`${navn} | ${p.felt?.length ? "Print+kiss+thru" : "Print+thru"} | ${b.foliekode ?? "3165-215"}`);
+  doc.setProducer("SignHub fresemotor");
+  // ubrukte objekter (Illustrators private data) ut
+  return ryddOgLagre(doc);
+}
+
+async function ryddOgLagre(doc: PDFDocument): Promise<Uint8Array> {
+  const ny = await PDFDocument.create();
+  const [side] = await ny.copyPages(doc, [0]);
+  ny.addPage(side);
+  const oc = doc.catalog.lookup(PDFName.of("OCProperties"));
+  if (oc) {
+    // OCG-ene er allerede kopiert med siden (via Properties); finn dem igjen
+    const res: any = side.node.Resources();
+    const pr: any = res?.lookup(PDFName.of("Properties"));
+    const refs = ["Lreg", "Lkiss", "Lthru", "Lprint"].map((n) => pr?.get(PDFName.of(n))).filter(Boolean);
+    settOCProperties(ny, refs);
+  }
+  ny.setTitle(doc.getTitle() ?? ""); ny.setProducer("SignHub fresemotor");
+  return ny.save({ useObjectStreams: false });
+}
+
+/* ------------------------------------------------------------------ */
+/* Fresefilene                                                          */
+/* ------------------------------------------------------------------ */
+
+export async function byggFresefil(j: FresJobb, plateNr: number, platenavn: string): Promise<Uint8Array> {
+  const p = j.plater[plateNr];
+  const alle: MultiPoly = p.plasseringer.flatMap((q) => q.geo);
+  let [x0, y0, x1, y1] = bbox(alle);
+  for (const [x, y] of p.merker) { x0 = Math.min(x0, x - 3); y0 = Math.min(y0, y - 3); x1 = Math.max(x1, x + 3); y1 = Math.max(y1, y + 3); }
+  const h = 0.25 / PT;
+  x0 -= h; y0 -= h; x1 += h; y1 += h;
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([(x1 - x0) * PT, (y1 - y0) * PT]);
+  const lag: [string, string][] = [];
+  if (p.merker.length) lag.push(["Regmarks", `0 0 0 1 k\n${p.merker.map(([x, y]) => sirkelOps(x, y, FRES_GEO.regR)).join("")}f\n`]);
+  const strek = `${f(0.5 / PT)} w 1 j 1 0 1 0 K\n`;
+  lag.push(["Fres utvendig", strek + ringOps(alle, true) + "S\n"]);
+  const hull = ringOps(alle, false, true);
+  if (hull) lag.push(["Fres innvendig", strek + hull + "S\n"]);
+  const refs = lag.map(([n]) => ocg(doc, n));
+  let s = "";
+  lag.forEach(([, ops], i) => { s += `/OC /L${i} BDC\nq ${f(PT)} 0 0 ${f(PT)} ${f(-x0 * PT)} ${f(-y0 * PT)} cm\n${ops}Q\nEMC\n`; });
+  const pr = doc.context.obj({}); refs.forEach((r, i) => pr.set(PDFName.of(`L${i}`), r));
+  page.node.set(PDFName.of("Resources"), doc.context.obj({ Properties: pr }));
+  page.node.set(PDFName.of("Contents"), doc.context.register(doc.context.flateStream(latin1(s))));
+  settOCProperties(doc, refs);
+  doc.setTitle(`Fres ${platenavn} | ${(x1 - x0).toFixed(0)} x ${(y1 - y0).toFixed(0)} mm | ${p.plasseringer.length} elementer`);
+  doc.setProducer("SignHub fresemotor");
+  return doc.save({ useObjectStreams: false });
+}
+
+/** Alle filene med navn etter filnavnsystemet. Like plater blir én fil med antall. */
+export async function byggFresFiler(b: FresBestilling, j: FresJobb): Promise<FresFil[]> {
+  const navn = `${b.ordrenr} ${filnavnDel(b.produkt ?? "Logo")}`;
+  const folie = b.foliekode ?? "3165-215";
+  const filer: FresFil[] = [];
+  const medPrint = j.plater.map((p, i) => i).filter((i) => j.plater[i].merker.length);
+  for (const i of medPrint) {
+    const p = j.plater[i];
+    const prosess = p.felt?.length ? "Print+kiss+thru" : "Print+thru";
+    const del = medPrint.length > 1 ? ` del ${medPrint.indexOf(i) + 1} av ${medPrint.length}` : "";
+    const [tx0, ty0, tx1, ty1] = j.thru!;
+    filer.push({ navn: `${navn} ${prosess} ${folie}${del} 1 stk 100%.pdf`, data: await byggPrintfil(b, j, i),
+      beskrivelse: `Print ${(tx1 - tx0).toFixed(0)} x ${(ty1 - ty0).toFixed(0)} mm` });
+  }
+  // like plater slaas sammen
+  const sign = j.plater.map((p) => JSON.stringify(p.plasseringer.map((q) => [q.del, q.vinkel, q.dx.toFixed(2), q.dy.toFixed(2)]).sort()) + (p.felt ? "f" : ""));
+  const grupper: number[][] = [];
+  sign.forEach((s, i) => { const g = grupper.find((g) => sign[g[0]] === s); if (g) g.push(i); else grupper.push([i]); });
+  const plate = filnavnDel(b.plate.navn);
+  for (const [n, g] of grupper.entries()) {
+    const del = grupper.length > 1 ? ` del ${n + 1} av ${grupper.length}` : "";
+    const p = j.plater[g[0]];
+    filer.push({ navn: `${navn} Fres ${plate}${del} ${g.length} stk 100%.pdf`, data: await byggFresefil(j, g[0], b.plate.navn),
+      beskrivelse: `${p.plasseringer.length} elementer, ${p.brukt[0].toFixed(0)} x ${p.brukt[1].toFixed(0)} mm av platen` });
+  }
+  return filer;
+}

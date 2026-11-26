@@ -1,0 +1,516 @@
+/**
+ * Fresemotoren: utfrest logo i plate (MultiCam), med printet folie (Colorado)
+ * på elementene som har farge. Fasit er Innovex (ordre 310278, 4000 mm,
+ * PVC hvit 19 mm): to plater, plate 2 bare N.
+ *
+ * Inn: logo-PDF, bredde, plate. Ut: printfil (Print+thru eller
+ * Print+kiss+thru), én fresefil per plate, og tallene prisen regnes av.
+ * Alt er mm med y oppover, platen ligger med lengden (1560) langs x.
+ */
+import { hentGeometriPerFarge, type MultiPoly, type Poly } from "./pdfbaner.ts";
+import {
+  avstand, arealMp, bbox, buffer, diff, flytt, forenkle, inniMp, omkretsMp, rastrer,
+  rekt, roter, sirkel, snitt, stripe, union, type Pt,
+} from "./fresgeo.ts";
+import { FONT } from "./fresfont.ts";
+
+export const FRES_GEO = {
+  platekant: 8,       // fresebane til platekant
+  klaring: 8,         // mellom fresebaner, og fra fresebane til regmerke
+  regR: 3,            // regmerke, 6 mm sirkel
+  regSide: 6,         // regmerkene ut fra motivets sidekant
+  thruUtenfor: 3,     // thru-cut utenfor regmerkene
+  bleed: 2,           // utfallende print utenfor fresebanen
+  feltBuffer: 3,      // FJERN MEG-felt rundt et element
+  feltMin: 5,         // feltet tynnere enn dette finnes ikke
+  feltTilBleed: 0.5,
+  bro: [7, 6, 5],
+  res: 2,             // rutenett i utlegget
+  maksPrint: 1300,
+};
+
+export interface FresPlate {
+  kode: string; navn: string;
+  lengde: number; bredde: number;   // 1560 x 1220
+  pass: number; mmPerS: number;
+}
+export interface FresBestilling {
+  pdf: Uint8Array;
+  breddeMm: number;
+  plate: FresPlate;
+  ordrenr: string;
+  produkt?: string;     // "Logo"
+  foliekode?: string;   // "3165-215"
+  antall?: number;
+  /** rekkefolger aa proeve i utlegget (flere gir tettere, tar lengre tid) */
+  forsok?: number;
+}
+
+export interface Del {
+  id: number; navn: string;
+  geo: MultiPoly;          // i logoens mm, ikke flyttet
+  print: boolean;
+  areal: number; omkrets: number; objekter: number; hull: number;
+}
+export interface Plassering { del: number; kopi: number; vinkel: number; dx: number; dy: number; geo: MultiPoly; }
+export interface PlateUtlegg {
+  plasseringer: Plassering[];
+  merker: Pt[];          // regmerkesentre paa platen (tomt uten print)
+  brukt: [number, number];   // lengde langs x og hoyde langs y som er tatt i bruk, med platekant
+  felt?: MultiPoly;      // i printgruppens lokale ramme
+  kiss?: Pt[][];
+  tekst?: string;        // innholdsoperatorer for FJERN MEG, lokal ramme
+  tekstStr?: number;
+}
+export interface FresJobb {
+  k: number;                 // mm per pt i kilden
+  X0: number; Y0: number;    // kildens nullpunkt i pt
+  deler: Del[];
+  gruppe: MultiPoly | null;  // printgruppen, lokal ramme
+  merkerLokalt: Pt[];
+  thru: [number, number, number, number] | null;
+  plater: PlateUtlegg[];
+  advarsler: string[];
+  maal: { breddeMm: number; hoydeMm: number };
+}
+
+/* ------------------------------------------------------------------ */
+/* 1. Geometri og deler                                                */
+/* ------------------------------------------------------------------ */
+
+export async function lesDeler(pdf: Uint8Array, breddeMm: number) {
+  const g = await hentGeometriPerFarge(pdf, 1);
+  const [X0, Y0, X1] = g.bbox;
+  const k = breddeMm / (X1 - X0);
+  const tilMm = (mp: MultiPoly): MultiPoly =>
+    mp.map((p) => p.map((r) => r.map(([x, y]) => [(x - X0) * k, (y - Y0) * k] as Pt)));
+  const lag = g.lag.map((l) => ({ hex: l.hex, hvit: l.hvit, flate: tilMm(l.flate) }));
+  const alle = union(...lag.map((l) => l.flate));
+  const farget = union(...lag.filter((l) => !l.hvit).map((l) => l.flate));
+  const deler: Del[] = [];
+  alle.forEach((poly, i) => {
+    const mp: MultiPoly = [poly];
+    const a = arealMp(mp);
+    const f = farget.length ? arealMp(snitt(mp, farget)) : 0;
+    deler.push({
+      id: i, navn: `D${i + 1}`, geo: forenkle(mp, 0.03), print: f > 0.01 * a,
+      areal: a, omkrets: omkretsMp(mp), objekter: 1, hull: poly.length - 1,
+    });
+  });
+  return { k, X0, Y0, deler, lag, levendeTekst: g.levendeTekst, hoyde: (g.bbox[3] - Y0) * k };
+}
+
+/** Regmerker som i fasiten: fire hjoerner, flukt med topp og bunn, pluss retningsmerke nede til hoyre. */
+export function regmerker(gruppe: MultiPoly): { sentre: Pt[]; thru: [number, number, number, number] } {
+  const { regR: R, klaring, thruUtenfor } = FRES_GEO;
+  const [ix0, iy0, ix1, iy1] = bbox(gruppe);
+  let dx = FRES_GEO.regSide;
+  let sentre: Pt[] = [];
+  for (let n = 0; n < 60; n++, dx += 0.5) {
+    sentre = [[ix0 - dx - R, iy1 - R], [ix1 + dx + R, iy1 - R], [ix0 - dx - R, iy0 + R],
+              [ix1 + dx + R, iy0 + R], [ix1 + dx + R, iy0 + 3 * R + 6]];
+    const m = union(...sentre.map(([x, y]) => sirkel(x, y, R)));
+    if (avstand(gruppe, m) >= klaring) break;
+  }
+  const xs = sentre.map((c) => c[0]), ys = sentre.map((c) => c[1]);
+  const thru: [number, number, number, number] = [
+    Math.min(ix0, ...xs.map((x) => x - R)) - thruUtenfor, Math.min(iy0, ...ys.map((y) => y - R)) - thruUtenfor,
+    Math.max(ix1, ...xs.map((x) => x + R)) + thruUtenfor, Math.max(iy1, ...ys.map((y) => y + R)) + thruUtenfor,
+  ];
+  return { sentre, thru };
+}
+
+/* ------------------------------------------------------------------ */
+/* 2. Utlegg paa plate                                                 */
+/* ------------------------------------------------------------------ */
+
+interface Variant { vinkel: number; kw: number; kh: number; ox: number; oy: number; ww: number; skift: Uint32Array[]; rader: Int32Array; }
+interface Brikke { del: number; kopi: number; geo: MultiPoly; hinder: MultiPoly; vinkler: number[]; var?: Variant[]; ar: number; }
+
+const B = FRES_GEO.klaring / 2;
+
+/** Konservativ rastrering: hver celle som beroerer flaten er med. */
+function kjerne(hinder: MultiPoly, vinkel: number, res: number): Variant {
+  const h = buffer(roter(hinder, vinkel), res * 0.7072);
+  const [x0, y0, x1, y1] = bbox(h);
+  const ox = Math.floor(x0 / res) * res, oy = Math.floor(y0 / res) * res;
+  const kw = Math.ceil((x1 - ox) / res), kh = Math.ceil((y1 - oy) / res);
+  const g = rastrer(h, kw, kh, ox, oy, res);
+  const ww = Math.ceil((kw + 31) / 32) + 1;
+  const skift: Uint32Array[] = [];
+  for (let s = 0; s < 32; s++) {
+    const a = new Uint32Array(kh * ww);
+    for (let r = 0; r < kh; r++) for (let c = 0; c < kw; c++) if (g[r * kw + c]) {
+      const b = c + s; a[r * ww + (b >>> 5)] |= 1 << (b & 31);
+    }
+    skift.push(a);
+  }
+  // radene i spredt rekkefolge, saa en kollisjon finnes tidlig
+  const rader: number[] = [], sett = new Uint8Array(kh);
+  for (let steg = 1 << Math.ceil(Math.log2(Math.max(kh, 1))); steg >= 1; steg >>= 1)
+    for (let r = steg >> 1; r < kh; r += Math.max(steg, 1)) if (!sett[r]) { sett[r] = 1; rader.push(r); }
+  for (let r = 0; r < kh; r++) if (!sett[r]) rader.push(r);
+  return { vinkel, kw, kh, ox, oy, ww, skift, rader: Int32Array.from(rader) };
+}
+
+class Rutenett {
+  W: number; H: number; WW: number; d: Uint32Array;
+  constructor(public L: number, public Bd: number, public res: number) {
+    this.W = Math.floor(L / res); this.H = Math.floor(Bd / res);
+    this.WW = Math.ceil(this.W / 32) + 4;
+    this.d = new Uint32Array(this.WW * this.H);
+    const kant = FRES_GEO.platekant - B;
+    for (let j = 0; j < this.H; j++) for (let i = 0; i < this.W; i++) {
+      if (i * res < kant || (i + 1) * res > L - kant || j * res < kant || (j + 1) * res > Bd - kant) this.sett(i, j);
+    }
+    for (let j = 0; j < this.H; j++) for (let i = this.W; i < this.WW * 32; i++) this.sett(i, j);
+  }
+  sett(i: number, j: number) { this.d[j * this.WW + (i >>> 5)] |= 1 << (i & 31); }
+  kolliderer(v: Variant, x: number, y: number): boolean {
+    const base = x >>> 5, a = v.skift[x & 31], WW = this.WW, d = this.d, ww = v.ww;
+    const rr = v.rader;
+    for (let q = 0; q < rr.length; q++) {
+      const r = rr[q], ro = (y + r) * WW + base, ko = r * ww;
+      for (let w = 0; w < ww; w++) if (a[ko + w] && (d[ro + w] & a[ko + w])) return true;
+    }
+    return false;
+  }
+  legg(v: Variant, x: number, y: number) {
+    const base = x >>> 5, a = v.skift[x & 31];
+    for (let r = 0; r < v.kh; r++) for (let w = 0; w < v.ww; w++) this.d[(y + r) * this.WW + base + w] |= a[r * v.ww + w];
+  }
+  /** strategi 0: lavest x forst; 1: lavest y forst */
+  finn(v: Variant, st: number, grense = Infinity): [number, number] | null {
+    let mx = this.W - v.kw, my = this.H - v.kh;
+    if (st === 0) mx = Math.min(mx, grense - v.kw); else my = Math.min(my, grense - v.kh);
+    if (mx < 0 || my < 0) return null;
+    if (st === 0) { for (let x = 0; x <= mx; x++) for (let y = 0; y <= my; y++) if (!this.kolliderer(v, x, y)) return [x, y]; }
+    else { for (let y = 0; y <= my; y++) for (let x = 0; x <= mx; x++) if (!this.kolliderer(v, x, y)) return [x, y]; }
+    return null;
+  }
+}
+
+function legUt(brikker: Brikke[], rekkef: number[], st: number, plate: FresPlate) {
+  const res = FRES_GEO.res;
+  const plater: { nett: Rutenett; pl: Plassering[]; maxX: number }[] = [];
+  for (const bi of rekkef) {
+    const b = brikker[bi];
+    b.var ??= b.vinkler.map((a) => kjerne(b.hinder, a, res));
+    let lagt = false;
+    for (let p = 0; p <= plater.length && !lagt; p++) {
+      if (p === plater.length) plater.push({ nett: new Rutenett(plate.lengde, plate.bredde, res), pl: [], maxX: 0 });
+      const P = plater[p];
+      let best: { s: number; v: Variant; x: number; y: number } | null = null;
+      const sorterte = [...b.var].sort((a, c) => st === 0 ? a.kw - c.kw : a.kh - c.kh);
+      for (const v of sorterte) {
+        const f = P.nett.finn(v, st, best ? Math.floor(best.s / 1e4) : Infinity);
+        if (!f) continue;
+        const s = st === 0 ? (f[0] + v.kw) * 1e4 + f[1] + v.kh : (f[1] + v.kh) * 1e4 + f[0] + v.kw;
+        if (!best || s < best.s) best = { s, v, x: f[0], y: f[1] };
+      }
+      if (!best) { if (P.pl.length === 0) throw new Error(`${b.del >= 0 ? "Et element" : "Printgruppen"} får ikke plass på platen ${plate.lengde} x ${plate.bredde} mm.`); continue; }
+      P.nett.legg(best.v, best.x, best.y);
+      const dx = best.x * res - best.v.ox, dy = best.y * res - best.v.oy;
+      const geo = flytt(roter(b.geo, best.v.vinkel), dx, dy);
+      P.pl.push({ del: b.del, kopi: b.kopi, vinkel: best.v.vinkel, dx, dy, geo });
+      P.maxX = Math.max(P.maxX, bbox(geo)[2]);
+      lagt = true;
+    }
+  }
+  return plater;
+}
+
+/* ------------------------------------------------------------------ */
+/* 3. FJERN MEG-felt                                                   */
+/* ------------------------------------------------------------------ */
+
+function lokalt(pl: Plassering, mp: MultiPoly) { return roter(flytt(mp, -pl.dx, -pl.dy), -pl.vinkel); }
+
+/** Korteste vei i fritt omraade, 1 mm rutenett, 8 naboer. */
+function korteste(fri: Uint8Array, W: number, H: number, start: Uint8Array, mål: Uint8Array): number[] | null {
+  const dist = new Float64Array(W * H).fill(Infinity), fra = new Int32Array(W * H).fill(-1);
+  const heap: [number, number][] = [];
+  const push = (d: number, i: number) => { heap.push([d, i]); let c = heap.length - 1; while (c > 0) { const p = (c - 1) >> 1; if (heap[p][0] <= heap[c][0]) break; [heap[p], heap[c]] = [heap[c], heap[p]]; c = p; } };
+  const pop = () => { const t = heap[0], l = heap.pop()!; if (heap.length) { heap[0] = l; let c = 0; for (;;) { const a = 2 * c + 1, b = a + 1; let m = c; if (a < heap.length && heap[a][0] < heap[m][0]) m = a; if (b < heap.length && heap[b][0] < heap[m][0]) m = b; if (m === c) break; [heap[m], heap[c]] = [heap[c], heap[m]]; c = m; } } return t; };
+  for (let i = 0; i < W * H; i++) if (start[i]) { dist[i] = 0; push(0, i); }
+  const N: [number, number, number][] = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
+  while (heap.length) {
+    const [d, i] = pop();
+    if (d > dist[i]) continue;
+    if (mål[i]) { const v: number[] = []; for (let c = i; c >= 0; c = fra[c]) v.push(c); return v.reverse(); }
+    const x = i % W, y = (i / W) | 0;
+    for (const [ax, ay, w] of N) {
+      const nx = x + ax, ny = y + ay;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      const j = ny * W + nx;
+      if (!fri[j] && !mål[j]) continue;
+      if (d + w < dist[j]) { dist[j] = d + w; fra[j] = i; push(d + w, j); }
+    }
+  }
+  return null;
+}
+
+function dp(linje: Pt[], tol: number): Pt[] {
+  if (linje.length < 3) return linje;
+  const keep = new Uint8Array(linje.length); keep[0] = keep[linje.length - 1] = 1;
+  const st: [number, number][] = [[0, linje.length - 1]];
+  while (st.length) {
+    const [a, b] = st.pop()!;
+    let md = 0, mi = -1;
+    for (let i = a + 1; i < b; i++) {
+      const [px, py] = linje[i], [ax, ay] = linje[a], [bx, by] = linje[b];
+      const L = Math.hypot(bx - ax, by - ay) || 1e-9;
+      const d = Math.abs((bx - ax) * (ay - py) - (ax - px) * (by - ay)) / L;
+      if (d > md) { md = d; mi = i; }
+    }
+    if (md > tol) { keep[mi] = 1; st.push([a, mi], [mi, b]); }
+  }
+  return linje.filter((_, i) => keep[i]);
+}
+
+export function lagFelt(bokstaver: MultiPoly[], gruppe: MultiPoly, merker: Pt[],
+                        thru: [number, number, number, number], adv: string[]): MultiPoly {
+  const G = FRES_GEO;
+  const thruP = rekt(...thru);
+  const bleed = buffer(gruppe, G.bleed);
+  const mU = union(...merker.map(([x, y]) => sirkel(x, y, G.regR)));
+  let felt = union(...bokstaver.map((b) => snitt(buffer(b, G.feltBuffer), thruP)));
+  if (!felt.length) return [];
+  // broer til ett stykke
+  const res = 1, [tx0, ty0, tx1, ty1] = thru;
+  const W = Math.ceil((tx1 - tx0) / res), H = Math.ceil((ty1 - ty0) / res);
+  for (const bredde of G.bro) {
+    const m = bredde / 2 + G.feltTilBleed + 0.8;
+    const fri = rastrer(diff(rekt(tx0 + m, ty0 + m, tx1 - m, ty1 - m), buffer(bleed, m), buffer(mU, m)), W, H, tx0, ty0, res);
+    let u = felt, ok = true, runder = 0;
+    while (u.length > 1 && runder++ < 40) {
+      const a = [u[0]], resten = u.slice(1);
+      const s = rastrer(a, W, H, tx0, ty0, res), mål = rastrer(resten, W, H, tx0, ty0, res);
+      const vei = korteste(fri, W, H, s, mål);
+      if (!vei) { ok = false; break; }
+      const linje: Pt[] = vei.map((i) => [tx0 + (i % W + 0.5) * res, ty0 + (((i / W) | 0) + 0.5) * res]);
+      let bro: MultiPoly | null = null;
+      for (const tol of [6, 4, 3, 2, 1, 0.5]) {
+        const b = stripe(dp(linje, tol), bredde);
+        if (avstand(b, bleed) >= G.feltTilBleed && avstand(b, mU) >= G.feltTilBleed && !diff(b, thruP).length) { bro = b; break; }
+      }
+      if (!bro) { ok = false; break; }
+      u = union(u, bro);
+    }
+    if (ok && u.length <= 1) { felt = u; break; }
+    if (bredde === G.bro[G.bro.length - 1]) { felt = u; adv.push(`FJERN MEG-feltene kunne ikke kobles til ett stykke (${u.length} biter).`); }
+  }
+  const lov = diff(thruP, buffer(bleed, G.feltTilBleed), buffer(mU, G.feltTilBleed));
+  felt = snitt(buffer(buffer(felt, 4), -4), lov);
+  // ingen smal stripe folie mellom feltet og thru-linjen
+  const utenfor = diff(rekt(tx0 - 50, ty0 - 50, tx1 + 50, ty1 + 50), thruP);
+  const før = felt;
+  felt = snitt(diff(buffer(buffer(union(felt, utenfor), G.feltMin / 2), -G.feltMin / 2), utenfor), lov)
+    .filter((p) => snitt([p], før).length);
+  // ingen del av feltet tynnere enn feltMin
+  for (let it = 0; it < 8; it++) {
+    const op = buffer(buffer(felt, -G.feltMin / 2 - 0.05, false), G.feltMin / 2 + 0.05, false);
+    const tynt = buffer(diff(felt, op), -0.01).filter((q) => arealMp([q]) > 0.05);
+    if (!tynt.length) break;
+    // en kile der kiss-linjen moeter thru-linjen skraatt rettes ut til 90 grader
+    const vedThru = (q: Poly) => { const [a, b2, c, d] = bbox([q]); return a - tx0 < 0.1 || b2 - ty0 < 0.1 || tx1 - c < 0.1 || ty1 - d < 0.1; };
+    const tillegg = tynt.map((q) => {
+      if (!vedThru(q)) return buffer([q], G.feltMin / 2 + 0.3);
+      const [a, b2, c, d] = bbox([q]), e = G.feltMin;
+      return rekt(a - e, b2 - e, c + e, d + e);
+    });
+    felt = snitt(union(felt, ...tillegg), lov);
+    felt = snitt(buffer(buffer(felt, 3, false), -3, false), lov);
+  }
+  return forenkle(felt, 0.1);
+}
+
+/** Kiss-linjen: feltets kant, men ikke der den ligger paa thru-linjen. */
+export function kissLinjer(felt: MultiPoly, thru: [number, number, number, number]): Pt[][] {
+  const [x0, y0, x1, y1] = thru, e = 0.02;
+  const paaThru = (p: Pt) => Math.abs(p[0] - x0) < e || Math.abs(p[0] - x1) < e || Math.abs(p[1] - y0) < e || Math.abs(p[1] - y1) < e;
+  const ut: Pt[][] = [];
+  for (const poly of felt) for (const r0 of poly) {
+    const r = r0[0][0] === r0[r0.length - 1][0] && r0[0][1] === r0[r0.length - 1][1] ? r0.slice(0, -1) : r0;
+    const n = r.length;
+    const segOk = (i: number) => !(paaThru(r[i]) && paaThru(r[(i + 1) % n]) &&
+      (Math.abs(r[i][0] - r[(i + 1) % n][0]) < e || Math.abs(r[i][1] - r[(i + 1) % n][1]) < e));
+    const ok = Array.from({ length: n }, (_, i) => segOk(i));
+    if (ok.every(Boolean)) { ut.push([...r, r[0]]); continue; }
+    let s = ok.findIndex((v) => !v);
+    let cur: Pt[] = [];
+    for (let t = 1; t <= n; t++) {
+      const i = (s + t) % n;
+      if (ok[i]) { if (!cur.length) cur.push(r[i]); cur.push(r[(i + 1) % n]); }
+      else if (cur.length) { ut.push(cur); cur = []; }
+    }
+    if (cur.length) ut.push(cur);
+  }
+  return ut;
+}
+
+/* ------------------------------------------------------------------ */
+/* 4. Teksten i feltet                                                 */
+/* ------------------------------------------------------------------ */
+
+const L1 = "FJERN MEG FØR FRESING", L2 = "PLEASE REMOVE BEFORE MILLING";
+
+function tekstBlokk(size: number) {
+  const linje = (t: string, s: number) => {
+    let w = 0; for (const ch of t) w += (FONT.g[ch]?.w ?? 0) * s / FONT.upm; return w;
+  };
+  const s2 = size * 0.55, w1 = linje(L1, size), w2 = linje(L2, s2), w = Math.max(w1, w2);
+  return { w, w1, w2, s2, y0: -size * 0.95 - s2 * 0.25, y1: size * 0.75 };
+}
+
+function tekstOps(size: number, a: number, px: number, py: number): string {
+  const b = tekstBlokk(size), cx = b.w / 2, cy = (b.y0 + b.y1) / 2;
+  const ca = Math.cos(a * Math.PI / 180), sa = Math.sin(a * Math.PI / 180);
+  const T = (x: number, y: number) => { const u = x - cx, v = y - cy; return `${(u * ca - v * sa + px).toFixed(3)} ${(u * sa + v * ca + py).toFixed(3)}`; };
+  let ut = "";
+  const skriv = (t: string, s: number, x0: number, y: number) => {
+    let x = x0; const sc = s / FONT.upm;
+    for (const ch of t) {
+      const g = FONT.g[ch]; if (!g) continue;
+      for (const o of g.o) {
+        const op = o[0] as string, v = o.slice(1) as number[];
+        const P = (i: number) => T(x + v[i] * sc, y + v[i + 1] * sc);
+        if (op === "m") ut += `${P(0)} m\n`; else if (op === "l") ut += `${P(0)} l\n`;
+        else if (op === "c") ut += `${P(0)} ${P(2)} ${P(4)} c\n`; else ut += "h\n";
+      }
+      x += g.w * sc;
+    }
+  };
+  skriv(L1, size, (b.w - b.w1) / 2, 0);
+  skriv(L2, b.s2, (b.w - b.w2) / 2, -size * 0.95);
+  return ut;
+}
+
+export function plasserTekst(felt: MultiPoly): { ops: string; size: number } | null {
+  const inner = buffer(felt, -1.5);
+  if (!inner.length) return null;
+  const [x0, y0, x1, y1] = bbox(inner), res = 1;
+  const W = Math.ceil((x1 - x0) / res) + 1, H = Math.ceil((y1 - y0) / res) + 1;
+  const m = rastrer(buffer(inner, -0.75), W, H, x0, y0, res);
+  const inne = (x: number, y: number) => { const i = Math.floor((x - x0) / res), j = Math.floor((y - y0) / res); return i >= 0 && j >= 0 && i < W && j < H && m[j * W + i] === 1; };
+  const vinkler = new Set<number>(); for (let a = -90; a <= 90; a += 5) vinkler.add(a);
+  for (const p of inner) { const r = p[0]; for (let i = 0; i + 1 < r.length; i++) { const dx = r[i + 1][0] - r[i][0], dy = r[i + 1][1] - r[i][1]; if (Math.hypot(dx, dy) > 40) { let a = Math.round(Math.atan2(dy, dx) * 180 / Math.PI); if (a > 90) a -= 180; if (a < -90) a += 180; vinkler.add(a); } } }
+  const punkt: Pt[] = []; for (let x = x0; x <= x1; x += 4) for (let y = y0; y <= y1; y += 4) if (inne(x, y)) punkt.push([x, y]);
+  const prov = (size: number): [number, number, number] | null => {
+    const b = tekstBlokk(size), hw = b.w / 2, hh = (b.y1 - b.y0) / 2;
+    const prøver: Pt[] = []; for (let u = -hw; u <= hw + 1e-9; u += Math.min(2, hw)) for (let v = -hh; v <= hh + 1e-9; v += Math.min(2, hh)) prøver.push([u, v]);
+    for (const a of vinkler) {
+      const ca = Math.cos(a * Math.PI / 180), sa = Math.sin(a * Math.PI / 180);
+      const rot = prøver.map(([u, v]) => [u * ca - v * sa, u * sa + v * ca] as Pt);
+      for (const [px, py] of punkt) if (rot.every(([u, v]) => inne(px + u, py + v))) return [a, px, py];
+    }
+    return null;
+  };
+  let lo = 3, hi = 60, best: [number, number, number, number] | null = null;
+  if (!prov(lo)) return null;
+  while (hi - lo > 0.5) { const mid = (lo + hi) / 2; const r = prov(mid); if (r) { lo = mid; best = [mid, ...r]; } else hi = mid; }
+  if (!best) { const r = prov(lo)!; best = [lo, ...r]; }
+  const [size, a, px, py] = best;
+  return { ops: tekstOps(size, a, px, py), size };
+}
+
+/* ------------------------------------------------------------------ */
+/* 5. Hele jobben                                                      */
+/* ------------------------------------------------------------------ */
+
+export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
+  const adv: string[] = [];
+  const L = await lesDeler(b.pdf, b.breddeMm);
+  if (L.levendeTekst) adv.push("Logoen har levende tekst som ikke er gjort om til kurver. Den er IKKE med i fresefilene.");
+  const antall = Math.max(1, b.antall ?? 1);
+  const printDeler = L.deler.filter((d) => d.print);
+  const gruppe = printDeler.length ? union(...printDeler.map((d) => d.geo)) : null;
+  let merker: Pt[] = [], thru: [number, number, number, number] | null = null;
+  if (gruppe) {
+    ({ sentre: merker, thru } = regmerker(gruppe));
+    const bT = thru[2] - thru[0], hT = thru[3] - thru[1];
+    if (Math.min(bT, hT) > FRES_GEO.maksPrint) adv.push(`Printflaten er ${bT.toFixed(0)} x ${hT.toFixed(0)} mm, bredere enn ${FRES_GEO.maksPrint} mm på begge ledd.`);
+  }
+  const brikker: Brikke[] = [];
+  for (let c = 0; c < antall; c++) {
+    if (gruppe) {
+      const mU = union(...merker.map(([x, y]) => sirkel(x, y, FRES_GEO.regR)));
+      brikker.push({ del: -1, kopi: c, geo: gruppe, hinder: union(buffer(gruppe, B), buffer(mU, B)), vinkler: [0, 90, 180, 270], ar: 1e12 });
+    }
+    for (const d of L.deler) if (!d.print) {
+      const v: number[] = []; for (let a = 0; a < 360; a += 15) v.push(a);
+      brikker.push({ del: d.id, kopi: c, geo: d.geo, hinder: buffer(d.geo, B), vinkler: v, ar: d.areal });
+    }
+  }
+  // rekkefolger: stoerst forst, saa tilfeldige (fast fro), to strategier
+  const idx = brikker.map((_, i) => i);
+  const store = [...idx].sort((a, c) => brikker[c].ar - brikker[a].ar);
+  const rekker = [store, idx];
+  let fro = 1; const rnd = () => (fro = (fro * 16807) % 2147483647) / 2147483647;
+  const forsok = b.forsok ?? 6;
+  for (let i = 0; i < forsok; i++) {
+    const g = store.filter((j) => brikker[j].del < 0), r = store.filter((j) => brikker[j].del >= 0);
+    for (let k = r.length - 1; k > 0; k--) { const j = Math.floor(rnd() * (k + 1)); [r[k], r[j]] = [r[j], r[k]]; }
+    rekker.push([...g, ...r]);
+  }
+  let best: { s: [number, number]; pl: ReturnType<typeof legUt> } | null = null;
+  for (const r of rekker) for (const st of [0, 1]) {
+    const pl = legUt(brikker, r, st, b.plate);
+    const siste = union(...pl[pl.length - 1].pl.map((p) => p.geo)), [, , sx, sy] = bbox(siste);
+    const s: [number, number] = [pl.length, sx * sy];
+    if (!best || s[0] < best.s[0] || (s[0] === best.s[0] && s[1] < best.s[1])) best = { s, pl };
+  }
+  const plater: PlateUtlegg[] = best!.pl.map((P) => {
+    const alle = P.pl.map((p) => p.geo);
+    const [, , mx, my] = bbox(union(...alle));
+    const ut: PlateUtlegg = { plasseringer: P.pl, merker: [], brukt: [Math.min(b.plate.lengde, mx + FRES_GEO.platekant), Math.min(b.plate.bredde, my + FRES_GEO.platekant)] };
+    const g = P.pl.find((p) => p.del < 0);
+    if (g && gruppe && thru) {
+      ut.merker = merker.map(([x, y]) => {
+        const a = g.vinkel * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+        return [x * c - y * s + g.dx, x * s + y * c + g.dy] as Pt;
+      });
+      const inni = P.pl.filter((p) => p.del >= 0).map((p) => lokalt(g, p.geo)).filter((l) => snitt(l, rekt(...thru!)).length);
+      if (inni.length) {
+        ut.felt = lagFelt(inni, gruppe, merker, thru, adv);
+        ut.kiss = kissLinjer(ut.felt, thru);
+        const t = plasserTekst(ut.felt);
+        if (t) { ut.tekst = t.ops; ut.tekstStr = t.size; } else adv.push("Fant ikke plass til FJERN MEG-teksten.");
+      }
+    }
+    // kontroll med eksakt geometri
+    const mU = ut.merker.map(([x, y]) => sirkel(x, y, FRES_GEO.regR));
+    for (let i = 0; i < P.pl.length; i++) {
+      const a = P.pl[i].geo;
+      for (let j = i + 1; j < P.pl.length; j++) {
+        const d = avstand(a, P.pl[j].geo);
+        if (d < FRES_GEO.klaring - 0.01) adv.push(`Bare ${d.toFixed(1)} mm mellom to elementer.`);
+      }
+      if (P.pl[i].del >= 0) for (const m of mU) { const d = avstand(a, m); if (d < FRES_GEO.klaring - 0.01) adv.push(`Bare ${d.toFixed(1)} mm fra et element til et regmerke.`); }
+      const [x0, y0, x1, y1] = bbox(a);
+      if (Math.min(x0, y0, b.plate.lengde - x1, b.plate.bredde - y1) < FRES_GEO.platekant - 0.01) adv.push("Et element ligger nærmere platekanten enn 8 mm.");
+    }
+    return ut;
+  });
+  return {
+    k: L.k, X0: L.X0, Y0: L.Y0, deler: L.deler, gruppe, merkerLokalt: merker, thru, plater, advarsler: adv,
+    maal: { breddeMm: b.breddeMm, hoydeMm: L.hoyde },
+  };
+}
+
+/** Fresetall til prisen: per plate og samlet. */
+export function fresTall(j: FresJobb, antall: number) {
+  const deler = j.deler;
+  const utv = deler.reduce((s, d) => s + omkretsMp(d.geo.map((p) => [p[0]])), 0) * antall;
+  const omkrets = deler.reduce((s, d) => s + d.omkrets, 0) * antall;
+  const areal = deler.reduce((s, d) => s + d.areal, 0) * antall;
+  const objekter = deler.length * antall;
+  const printAreal = j.thru ? (j.thru[2] - j.thru[0]) * (j.thru[3] - j.thru[1]) * antall : 0;
+  const feltAreal = j.plater.reduce((s, p) => s + (p.felt ? arealMp(p.felt) : 0), 0);
+  return {
+    omkretsM: omkrets / 1000, utvendigM: utv / 1000, innvendigM: (omkrets - utv) / 1000,
+    arealM2: areal / 1e6, objekter, oa: omkrets / 10 / (areal / 100),
+    printM2: printAreal / 1e6, feltM2: feltAreal / 1e6,
+    plater: j.plater.map((p) => ({ lengde: p.brukt[0], hoyde: p.brukt[1], elementer: p.plasseringer.length })),
+  };
+}
