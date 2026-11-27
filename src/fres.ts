@@ -713,7 +713,6 @@ async function planleggMedDeler(b: FresBestilling, L: Lest): Promise<FresJobb> {
   for (let g = 0; g < ganger; g++) plater.push(...v.J.plater);
   if (v.R) plater.push(...v.R.plater);
   const adv = [...new Set([...v.J.advarsler, ...(v.R?.advarsler ?? [])])];
-  if (v.k < n) adv.push(`Settet med ${v.k} logo${v.k > 1 ? "er" : ""} kjøres ${ganger} gang${ganger > 1 ? "er" : ""}${v.r ? `, og de siste ${v.r} legges ut som eget sett` : ""}: ${v.plater} plater, ${v.filer} ulike filer.`);
   return { ...v.J, plater, advarsler: adv, sett: { k: v.k, ganger, rest: v.r, plater: v.plater, filer: v.filer } };
 }
 
@@ -754,9 +753,6 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
       const flere = (b.antall ?? 1) > 1 || !!b.flereStk;
       if (gr.length > 1 || !passer || flere) {
         modus = "plateprint";
-        adv.push(gr.length > 1 ? "Flere elementer printes: printet følger utlegget, én printfil per plate."
-          : !passer ? "Printdelen er for stor til å ligge samlet: printet følger utlegget, én printfil per plate."
-          : "Flere eksemplarer: alle printede elementer på en plate ligger i ett printoppsett med fem regmerker, én printfil per plate.");
       }
       void plass;
     } else if (folieDeler.length) modus = "folie";
@@ -778,7 +774,6 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
     if (avvik.length && L.deler.some((d) => d.print)) {
       modus = "plateprint";
       for (const d of L.deler) d.print = true;
-      adv.push(`Platen har ikke logoens farge (sarg). Jobben har print, så alle elementer printes i samme oppsett, én printfil per plate.`);
     } else if (avvik.length) {
       modus = "folie";
       folieDeler = avvik;
