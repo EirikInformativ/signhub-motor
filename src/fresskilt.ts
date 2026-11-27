@@ -73,7 +73,7 @@ export async function strekk(pdf: Uint8Array, fy: number): Promise<Uint8Array> {
 /* ------------------------------------------------------------------ */
 /* Tre veier for plateskilt (Eirik 27.11.2026)                           */
 /* ------------------------------------------------------------------ */
-import { lesDeler, regmerker, planleggFres, type FresBestilling, type FresJobb, type Del, type Plassering, type PlateUtlegg } from "./fres.ts";
+import { lesDeler, lesFor, formSkilt, regmerker, planleggFres, type FresBestilling, type FresJobb, type Del, type Plassering, type PlateUtlegg } from "./fres.ts";
 import { arealMp, bbox, buffer, type Pt } from "./fresgeo.ts";
 import type { MultiPoly } from "./pdfbaner.ts";
 
@@ -129,29 +129,34 @@ export type Vei = "fres" | "summa" | "helplate";
 /** Velger vei for et plateskilt og lager jobben. Fres gaar gjennom fresemotoren som foer. */
 export async function planleggSkilt(b: FresBestilling): Promise<FresJobb> {
   const plateKode = b.plate.kode, km = KNIV[plateKode];
-  const L = await lesDeler(b.pdf, b.breddeMm);
+  // bukk bare paa aluminium (Eirik 27.11.2026)
+  if (b.skiltForm?.bukk && plateKode !== "851100") throw new Error("Bukking går bare på aluminium. Velg aluminium eller ta bort bukkingen.");
+  // uten hull: paa Summa bores hullene for haand ved borremerkene, saa de skal ikke paavirke valget av vei
+  const L = await lesFor(b, false);
   const d = L.deler.length === 1 ? L.deler[0] : null;
+  const borr = d && b.skiltForm?.hull ? formSkilt(d, b.skiltForm, false).hull : [];
+  const medForm = (j: FresJobb): FresJobb => ({ ...j, skiltForm: b.skiltForm, borr: j.vei === "fres" ? undefined : (borr.length ? borr : undefined) });
   const antall = Math.max(1, b.antall ?? 1);
   const [x0, y0, x1, y1] = d ? bbox(d.geo) : [0, 0, 0, 0];
   const w = x1 - x0, h = y1 - y0;
   const tol = SKILT_GEO.helPlateTolMm;
   const rekt = d && d.geo[0].length === 1 && arealMp(d.geo) >= 0.999 * w * h;
   const helPlate = !km?.magnet && rekt && ((Math.abs(w - b.plate.lengde) <= tol && Math.abs(h - b.plate.bredde) <= tol) || (Math.abs(w - b.plate.bredde) <= tol && Math.abs(h - b.plate.lengde) <= tol));
-  if (d && helPlate) return lagJobb(b, L, d, "helplate", `Skiltet har platens format (${b.plate.lengde} x ${b.plate.bredde} mm): ingen fres og ingen kniv. Folien printes, legges på og renskjæres.`, antall);
+  if (d && helPlate) return medForm(lagJobb(b, L, d, "helplate", `Skiltet har platens format (${b.plate.lengde} x ${b.plate.bredde} mm): ingen fres og ingen kniv. Folien printes, legges på og renskjæres.`, antall));
   if (km) {
     if (!d) {
       if (km.magnet) throw new Error("Magnetskilt må være én flate (artboardet) for å skjæres på kniv.");
     } else {
       const k = km.magnet ? { ok: true } : kniv(d, km.tykkelse);
-      if (k.ok) return lagJobb(b, L, d, "summa", `Skjæres på Summa med kniv (${b.plate.navn}), ett og ett.`, antall);
-      if (km.magnet) return lagJobb(b, L, d, "summa", `Magnet skjæres alltid på kniv.`, antall);
+      if (k.ok) return medForm(lagJobb(b, L, d, "summa", `Skjæres på Summa med kniv (${b.plate.navn}), ett og ett.${borr.length ? ` Hullene bores for hånd ved borremerkene.` : ""}`, antall));
+      if (km.magnet) return medForm(lagJobb(b, L, d, "summa", `Magnet skjæres alltid på kniv.`, antall));
       const j = await planleggFres(b);
-      return { ...j, vei: "fres", veiTekst: `Freses: ${k.grunn}.` };
+      return medForm({ ...j, vei: "fres", veiTekst: `Freses: ${k.grunn}.` });
     }
   }
   if (b.plate.kode === "850100") throw new Error("Magnet kan bare skjæres med kniv.");
   const j = await planleggFres(b);
-  return { ...j, vei: "fres" };
+  return medForm({ ...j, vei: "fres" });
 }
 
 function lagJobb(b: FresBestilling, L: Awaited<ReturnType<typeof lesDeler>>, d: Del, vei: Vei, tekst: string, antall: number): FresJobb {

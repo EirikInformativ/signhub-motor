@@ -5,7 +5,7 @@
  */
 import { PDFDocument, StandardFonts, rgb, degrees, type PDFFont, type PDFPage, type PDFEmbeddedPage } from "pdf-lib";
 import { KORREKTURMAL } from "./fresmal.ts";
-import { lesDeler, grupper, plateSignatur, FRES_GEO, type FresBestilling, type FresJobb } from "./fres.ts";
+import { lesDeler, lesFor, grupper, plateSignatur, FRES_GEO, type FresBestilling, type FresJobb } from "./fres.ts";
 import { bbox } from "./fresgeo.ts";
 import type { MultiPoly } from "./pdfbaner.ts";
 
@@ -50,7 +50,7 @@ function brytLinje(f: PDFFont, s: string, size: number, maks: number): string[] 
 
 interface Felles { L: Awaited<ReturnType<typeof lesDeler>>; valg: (id: number) => "print" | "folie" | "ingen"; plateHex: string; overflate: string; kodeHex: Map<string, string> }
 async function felles(b: FresBestilling, j: FresJobb): Promise<Felles> {
-  const L = await lesDeler(b.pdf, b.breddeMm);
+  const L = await lesFor(b, j.vei === "fres");
   const valg = (id: number): "print" | "folie" | "ingen" => {
     const d = j.deler.find((x) => x.id === id), o = d?.opphav ?? id;
     if (d?.print) return "print";
@@ -131,11 +131,13 @@ function arbeid(b: FresBestilling, j: FresJobb): string[] {
   if (j.vei === "summa") {
     return [`Hent ${j.plater.length > 1 ? `${j.plater.length} plater` : "platen"} på lager.`, `Print på Colorado (${folie}), ${n} stk.`,
       "Rengjør platen og legg på printene ett og ett, med regmerkene hele.",
-      `Skjær gjennom folie og plate på Summa med kniv, kamera på regmerkene. Kjør fila ${n} gang${n > 1 ? "er" : ""}.`, "Kvalitetssikre, rydd og pakk."];
+      `Skjær gjennom folie og plate på Summa med kniv, kamera på regmerkene. Kjør fila ${n} gang${n > 1 ? "er" : ""}.`,
+      ...(j.borr?.length ? [`Bor ${j.borr.length} hull per skilt ved borremerkene (Ø ${j.skiltForm?.hull?.type === "avstand" ? "9 mm, avstandsstykker" : "5 mm, skruer"}).`] : []), "Kvalitetssikre, rydd og pakk."];
   }
   if (j.vei === "helplate") {
     return [`Hent ${n > 1 ? `${n} hele plater` : "en hel plate"} på lager.`, `Print på Colorado (${folie}), ${n} stk, og thru på Summa (folien ${FRES_GEO.bleed} mm større enn platen).`,
-      "Rengjør platen og legg på folien.", "Renskjær langs platekanten med kniv.", "Kvalitetssikre, rydd og pakk."];
+      "Rengjør platen og legg på folien.", "Renskjær langs platekanten med kniv.",
+      ...(j.borr?.length ? [`Bor ${j.borr.length} hull per skilt ved borremerkene (Ø ${j.skiltForm?.hull?.type === "avstand" ? "9 mm, avstandsstykker" : "5 mm, skruer"}).`] : []), "Kvalitetssikre, rydd og pakk."];
   }
   const pr = j.plater.filter((p) => p.merker.length);
   const soner = j.plater.flatMap((p) => p.soner ?? []);
@@ -164,6 +166,7 @@ function arbeid(b: FresBestilling, j: FresJobb): string[] {
   } else steg.push(j.plater.length > 1 ? "Fres platene." : "Fres platen.");
   if (b.fals) steg.push("Bytt til V-fres og fres falsen (18 000 rpm).");
   if (j.plater.some((p) => p.kapp)) steg.push("Kapp-linjen freses til slutt. Resten av platen går tilbake på lager.");
+  if (j.skiltForm?.bukk) steg.push(`Buk platen langs innhukene (${j.skiltForm.bukk.antall === 2 ? "to sider" : "én side"}, ${j.skiltForm.bukk.mm} mm fra kanten).`);
   if (j.lag) steg.push("Skjær lagfilene, luk og legg fargene oppå etter fresingen, innenfor ytterkanten.");
   steg.push("Kvalitetssikre, rydd og pakk.");
   return steg;

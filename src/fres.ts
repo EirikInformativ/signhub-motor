@@ -75,8 +75,62 @@ export interface FresBestilling {
   delLagFolie?: Record<number, Record<string, string>>;
   /** plateskilt: hele artboardet er skiltet, innholdet printes (pdf er gjort om med somPlateskilt) */
   plateskilt?: boolean;
+  /** plateskilt: avrundede hjoerner, hull og bukkemerker (Eirik 27.11.2026) */
+  skiltForm?: SkiltForm;
   /** rekkefolger aa proeve i utlegget (flere gir tettere, tar lengre tid) */
   forsok?: number;
+}
+
+export interface SkiltForm {
+  radius?: number;                                        // hjoerneradius mm, 0 = rette hjoerner
+  hull?: { antall: 2 | 4; type: "skrue" | "avstand" };    // skrue Ø5 15 mm inn, avstandsstykke Ø9 20 mm inn (hode Ø25)
+  bukk?: { antall: 1 | 2; akse: "topp-bunn" | "venstre-hoyre"; mm: number };   // bare aluminium, alltid rett
+}
+export const SKILT_HULL = { skrue: { d: 5, inn: 15 }, avstand: { d: 9, inn: 20 } };
+export const INNHUK = { bredde: 2, dybde: 2 };
+
+/** Plateskiltets form: artboardets rektangel med avrunding, hull og innhuk for bukk. Med hull = false
+ *  er hullene ute (Summa: de bores for haand ved borremerkene). */
+export function formSkilt(d: Del, f: SkiltForm, medHull = true): { geo: MultiPoly; hull: Pt[] } {
+  const [x0, y0, x1, y1] = bbox(d.geo), w = x1 - x0, h = y1 - y0;
+  const r = Math.max(0, Math.min(f.radius ?? 0, w / 2, h / 2));
+  const ring: Pt[] = [];
+  const hj = (cx: number, cy: number, a0: number) => { const n = Math.max(2, Math.ceil(r / 0.5)); for (let i = 0; i <= n; i++) { const a = a0 + (i / n) * Math.PI / 2; ring.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); } };
+  if (r > 0) { hj(x1 - r, y0 + r, -Math.PI / 2); hj(x1 - r, y1 - r, 0); hj(x0 + r, y1 - r, Math.PI / 2); hj(x0 + r, y0 + r, Math.PI); }
+  else ring.push([x0, y0], [x1, y0], [x1, y1], [x0, y1]);
+  let geo: MultiPoly = [[ring]];
+  const kutt: MultiPoly[] = [];
+  if (f.bukk) {
+    const { bredde: bw, dybde: dd } = INNHUK, m = f.bukk.mm;
+    const linjer = f.bukk.antall === 2 ? [m, -m] : [-m];   // én bukk: oeverst / til hoyre
+    for (const l of linjer) {
+      if (f.bukk.akse === "topp-bunn") { const y = l > 0 ? y0 + l : y1 + l;
+        kutt.push([[[[x0 - 0.01, y - bw / 2], [x0 + dd, y], [x0 - 0.01, y + bw / 2]]]], [[[[x1 + 0.01, y - bw / 2], [x1 + 0.01, y + bw / 2], [x1 - dd, y]]]]);
+      } else { const x = l > 0 ? x0 + l : x1 + l;
+        kutt.push([[[[x - bw / 2, y0 - 0.01], [x + bw / 2, y0 - 0.01], [x, y0 + dd]]]], [[[[x - bw / 2, y1 + 0.01], [x, y1 - dd], [x + bw / 2, y1 + 0.01]]]]);
+      }
+    }
+  }
+  const hull: Pt[] = [];
+  if (f.hull) {
+    const { d: dia, inn } = SKILT_HULL[f.hull.type];
+    hull.push([x0 + inn, y1 - inn], [x1 - inn, y1 - inn]);
+    if (f.hull.antall === 4) hull.push([x0 + inn, y0 + inn], [x1 - inn, y0 + inn]);
+    if (medHull) for (const [cx, cy] of hull) kutt.push(sirkel(cx, cy, dia / 2, 48));
+  }
+  if (kutt.length) geo = diff(geo, ...kutt);
+  return { geo, hull };
+}
+
+/** Leser delene; et plateskilt faar formen fra skjemaet (radius, hull, innhuk). */
+export async function lesFor(b: FresBestilling, medHull = true): Promise<Awaited<ReturnType<typeof lesDeler>>> {
+  const L = await lesDeler(b.pdf, b.breddeMm);
+  const f = b.skiltForm;
+  if (!b.plateskilt || !f || L.deler.length !== 1 || (!f.radius && !f.hull && !f.bukk)) return L;
+  const d = L.deler[0];
+  const { geo } = formSkilt(d, f, medHull);
+  d.geo = geo; d.areal = arealMp(geo); d.omkrets = omkretsMp(geo); d.hull = geo.reduce((a, p) => a + p.length - 1, 0);
+  return L;
 }
 
 export interface Del {
@@ -137,6 +191,9 @@ export interface FresJobb {
   /** plateskilt: fres, Summa (kniv) eller hel plate (Eirik 27.11.2026) */
   vei?: "fres" | "summa" | "helplate";
   veiTekst?: string;
+  skiltForm?: SkiltForm;
+  /** Summa og hel plate: hullsentre (mm, lokal ramme) som printes som borremerker og bores for haand */
+  borr?: Pt[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -834,7 +891,7 @@ async function lagPdf(geo: MultiPoly, lag: { hex: string; hvit: boolean; flate: 
 }
 
 async function planleggFresUtenLag(b: FresBestilling): Promise<FresJobb> {
-  const L = await lesDeler(b.pdf, b.breddeMm);
+  const L = await lesFor(b);
   const medPrint = !!(b.delValg && Object.values(b.delValg).includes("print")) || !!(b.fargeValg && Object.values(b.fargeValg).includes("print"));
   const delt = delLange(L, b.plate, medPrint);
   if (!delt) return planleggMedDeler(b, L);
@@ -845,7 +902,7 @@ async function planleggFresUtenLag(b: FresBestilling): Promise<FresJobb> {
   // stykkene arver valget (print, folie, foliekode) til elementet de er kuttet fra
   const dv = b.delValg ? { ...b.delValg } : undefined, df = b.delFolie ? { ...b.delFolie } : undefined;
   for (const [nId, o] of delt.nyttFra) { if (dv && o in dv) dv[nId] = dv[o]; if (df && o in df) df[nId] = df[o]; }
-  const L2 = await lesDeler(b.pdf, b.breddeMm);   // fersk kopi, planleggingen endrer delene
+  const L2 = await lesFor(b);   // fersk kopi, planleggingen endrer delene
   const d2 = delLange(L2, b.plate, medPrint)!;
   const skjoet = await planleggMedDeler({ ...b, delValg: dv, delFolie: df }, d2.L);
   const sparer = hel ? pris(hel) - pris(skjoet) : Infinity;

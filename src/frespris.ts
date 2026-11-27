@@ -29,6 +29,8 @@ export interface FresSatser {
   senkMmPerS: number;              // senkehastighet (loeft er raskt og regnes ikke)
   falsMmPerS: number;
   printTrapp: [number, number][];  // [fra m2, kr/m2] utpris (110100)
+  hullMinPerSkilt?: number;        // Summa og hel plate: hullene bores for haand (SignHub-operasjonen Hulling, 2 min per skilt)
+  bukkMinPerBukk?: number;         // bukking per linje per skilt (prislisten: 10 min for 2 sider)
   plateHentMin?: number;           // plateskilt paa Summa og hel plate: hente platen paa lager (Eirik 27.11.2026)
   renskjaeringMinPerM?: number;    // hel plate: renskjaere folien langs platekanten (SignHub-operasjonen Renskjaering)
   summaTimekost?: number;          // Summa kr/t: gjenanskaffelse + vedlikehold / timer. ANSLAG til Eirik gir tallene
@@ -80,6 +82,8 @@ export const STD_SATSER: FresSatser = {
   printMinM2: 0,                  // Eirik 27.11.2026: ingen minstedebitering, prinsippet fra platekapp
   printRullMm: 1370,
   plateHentMin: 5,
+  hullMinPerSkilt: 2,
+  bukkMinPerBukk: 5,
   renskjaeringMinPerM: 0.25,
   summaTimekost: 0,               // ANSLAG: mangler pris paa ny Summa og timer per aar
   summaMmPerS: 20,                // ANSLAG
@@ -164,6 +168,7 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
     // ingen egen haandtering: O/A hoerer til utskaaret folie, ikke fres; betjeningen dekker plukk og pakking (Eirik 27.11.2026)
     { navn: `Betjening og håndtering (${Math.round(s.betjeningAndel * 100)} % av maskintiden)`, min: s.betjeningAndel * maskinMin },
   ];
+  if (j.skiltForm?.bukk) arbeid.push({ navn: `Bukking (${j.skiltForm.bukk.antall} x ${valg.antall} stk)`, min: (s.bukkMinPerBukk ?? 5) * j.skiltForm.bukk.antall * valg.antall });
   if (j.lag) arbeid.push({ navn: `Folie oppå, lagvis (${j.lag.ark.length} filer, ${j.lag.stk} stk x ${j.lag.farger} farger)`, min: (s.lagOppstartMin ?? 10) * j.lag.ark.length + (s.lagMinPerStk ?? 3) * j.lag.stk * j.lag.farger });
   const applM2 = t.printM2 + t.folieM2;
   if (applM2 > 0) arbeid.splice(2, 0, { navn: `Applisering folie (${applM2.toFixed(2)} m²)`, min: s.appliseringOppstartMin + s.appliseringMinPerM2 * applM2 });
@@ -204,6 +209,7 @@ function prisSkilt(j: FresJobb, t: ReturnType<typeof fresTall>, linjer: PrisLinj
   ];
   if (summa) arbeid.push({ navn: `Betjening og håndtering (${Math.round(s.betjeningAndel * 100)} % av knivtiden)`, min: s.betjeningAndel * knivMin });
   else arbeid.push({ navn: `Renskjæring langs platekanten (${t.omkretsM.toFixed(1)} m)`, min: (s.renskjaeringMinPerM ?? 0.25) * t.omkretsM });
+  if (j.borr?.length) { const n = j.plater.reduce((a, p) => a + p.plasseringer.length, 0); arbeid.push({ navn: `Boring av hull (${j.borr.length} per skilt, ${n} stk)`, min: (s.hullMinPerSkilt ?? 2) * n }); }
   arbeid.push({ navn: "Avslutning (rydde, avfall, pakke, kvalitetssikre)", min: s.avslutningMin });
   const arbeidMin = arbeid.reduce((a, b) => a + b.min, 0);
   linjer.push({ navn: "Arbeidstid", detalj: `${s.arbeidTimekost} kr/t (860100)`, mengde: `${r1(arbeidMin)} min`, inn: arbeidMin / 60 * s.arbeidTimekost, ut: arbeidMin / 60 * s.arbeidTimekost * (1 + s.paaslagArbeid), type: "arbeid" });

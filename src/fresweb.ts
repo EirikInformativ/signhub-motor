@@ -8,7 +8,7 @@ export { inniMp, bbox } from "./fresgeo.ts";
 export { somPlateskilt, artboard, strekk, kniv, KNIV, SKILT_GEO } from "./fresskilt.ts";
 
 /** Egne meldinger fra motoren er paa norsk; alt annet er en intern feil. */
-const egen = (m: string) => /får ikke plass|Printdelen|plate|element|logo/i.test(m) && !/SweepLine|segment #|undefined|null|TypeError/i.test(m);
+const egen = (m: string) => /får ikke plass|Printdelen|plate|element|logo|Bukking|aluminium|Magnet|kniv|Skiltet/i.test(m) && !/SweepLine|segment #|undefined|null|TypeError/i.test(m);
 function vask(e: unknown): Error {
   const m = String((e as any)?.message ?? e);
   if (egen(m)) return e instanceof Error ? e : new Error(m);

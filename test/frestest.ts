@@ -345,6 +345,28 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
   const pr = prisFres(j1, { pass: 1, mmPerS: 70, bredde: 1220 }, { antall: 5, fals: false });
   sjekk(pr.linjer.some((l) => l.navn === "Maskintid Summa") && !pr.linjer.some((l) => /fres/i.test(l.navn)), "Summa-pris: ingen freselinjer");
 }
+// avrunding, hull og bukk paa plateskilt (Eirik 27.11.2026)
+{
+  const mm = 72 / 25.4;
+  const d = await PD.create(); const pg = d.addPage([500 * mm, 300 * mm]);
+  pg.drawRectangle({ x: 0, y: 0, width: 500 * mm, height: 300 * mm, color: RGB(0.9, 0.8, 0.1) });
+  const pdfF = await somPlateskilt(await d.save());
+  const pl = (kode: string, navn: string, L: number, B: number) => ({ kode, navn, lengde: L, bredde: B, pass: 1, mmPerS: 60 });
+  const kj = (plate: any, f: any) => planleggSkilt({ pdf: pdfF, breddeMm: 500, plate, ordrenr: "999999", produkt: "Skilt", antall: 2, plateskilt: true, delValg: { 0: "print" }, skiltForm: f } as any);
+  const P3 = pl("850200", "PVC hvit 3mm", 2440, 1220), P5 = pl("850300", "PVC hvit 5mm", 2440, 1220), AL = pl("851100", "Aluminium hvit 2mm", 2000, 1000);
+  sjekk((await kj(P3, { radius: 10 })).vei === "summa", "R10 i PVC 3 mm: Summa");
+  sjekk((await kj(P5, { radius: 10 })).vei === "fres", "R10 i PVC 5 mm: fres");
+  const jh = await kj(P3, { hull: { antall: 4, type: "skrue" } });
+  sjekk(jh.vei === "summa" && jh.borr?.length === 4 && jh.deler[0].geo[0].length === 1, `4 hull i PVC 3 mm: Summa med 4 borremerker, ingen hull i knivlinjen`);
+  const ja = await kj(AL, { radius: 10, hull: { antall: 4, type: "avstand" }, bukk: { antall: 2, akse: "topp-bunn", mm: 25 } });
+  sjekk(ja.vei === "fres" && ja.deler[0].geo[0].length === 5, `alu med 4 hull og bukk: fres, hullene freses (${ja.deler[0].geo[0].length - 1} hull)`);
+  const [ax0, , ax1] = bbox(ja.deler[0].geo);
+  sjekk(Math.abs(ax1 - ax0 - 500) < 0.5, "innhukene endrer ikke skiltets mål");
+  const prA = prisFres(ja, { pass: 1, mmPerS: 60, bredde: 1000 }, { antall: 2, fals: false });
+  sjekk(prA.arbeid.some((a) => /Bukking/.test(a.navn)), "bukking er priset");
+  let feilet = false; try { await kj(P3, { bukk: { antall: 1, akse: "topp-bunn", mm: 25 } }); } catch { feilet = true; }
+  sjekk(feilet, "bukk på PVC avvises (bare aluminium)");
+}
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");
 }

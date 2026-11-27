@@ -245,6 +245,8 @@ export async function byggPrintfil(b: FresBestilling, j: FresJobb, plateNr: numb
     if (ut) s += `q ${cm}\n${ut}\nQ\n`;
     s += `q ${cm}\n${innhold}\nQ\n`;
   }
+  // borremerker (Eirik 27.11.2026): trådkors der hullene bores for hånd
+  if (j.borr?.length) { s += `q ${mmCm}\n0 0 0 1 K ${lw(0.25)} w\n`; for (const [x, y] of j.borr) s += `${f(x - 3)} ${f(y)} m ${f(x + 3)} ${f(y)} l ${f(x)} ${f(y - 3)} m ${f(x)} ${f(y + 3)} l S\n`; s += `Q\n`; }
   if (p.felt?.length) s += `q ${mmCm}\n0 0 1 0 k\n${ringOps(p.felt)}f*\nQ\n`;
   if (p.tekst) s += `q ${mmCm}\n0 0 0 1 k\n${p.tekst}f\nQ\n`;
   s += `EMC\n/OC /Lreg BDC\nq ${mmCm}\n0 0 0 1 k\n${(plateprint ? p.merker : j.merkerLokalt).map(([x, y]) => sirkelOps(x, y, FRES_GEO.regR)).join("")}f\nQ\nEMC\n`;
