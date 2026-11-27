@@ -153,7 +153,7 @@ export async function lesDeler(pdf: Uint8Array, breddeMm: number) {
 }
 
 export interface Gruppe { id: number; navn: string; deler: number[]; bbox: [number, number, number, number] }
-/** Elementene slik prosjektlederen ser dem: en tekst er én gruppe, et ikon er én gruppe. */
+/** Elementene slik prosjektlederen ser dem: en tekst er én gruppe, et ikon er én gruppe, og hver farge i fila er sin egen gruppe. */
 export function grupper(deler: Del[]): Gruppe[] {
   const bb = deler.map((d) => bbox(d.geo));
   const far = deler.map((_, i) => i);
@@ -165,7 +165,8 @@ export function grupper(deler: Del[]): Gruppe[] {
     const gy = Math.max(0, Math.max(a[1], c[1]) - Math.min(a[3], c[3]));
     const sammeLinje = hmaks / hmin < 1.6 && gy === 0 && gx < 0.6 * hmin;     // bokstaver i samme tekst
     const prikk = gx === 0 && gy < 0.5 * hmaks && hmin < 0.5 * hmaks;          // i-prikk, aksent
-    if (sammeLinje || prikk) far[rot(i)] = rot(j);
+    // ulik farge i fila er alltid hvert sitt element (Eirik 27.11.2026: Informativ, sort tekst og rød prikk)
+    if ((sammeLinje || prikk) && deler[i].farge === deler[j].farge) far[rot(i)] = rot(j);
   }
   const m = new Map<number, number[]>();
   deler.forEach((_, i) => { const r = rot(i); if (!m.has(r)) m.set(r, []); m.get(r)!.push(i); });

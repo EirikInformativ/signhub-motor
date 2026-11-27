@@ -119,6 +119,12 @@ sjekk(allp.modus === "plateprint" && allp.deler.every((x) => x.print), `print p�
 sjekk(allp.plater.every((p) => p.thru && p.merker.length === 5), "printflate og regmerker på hver plate");
 const fia = await byggFresFiler({ ...b, plateFarge: "#FFFFFF", delValg: alt }, allp);
 sjekk(fia.filter((f) => f.navn.includes("Print+thru")).length === allp.plater.length, `én printfil per plate (${fia.map((f) => f.navn).join(" | ")})`);
+// Informativ-typen: sort tekst med rød prikk over en i blir to elementer
+const d3 = await PDFDocument.create(); const p3 = d3.addPage([300, 100]);
+for (let i = 0; i < 5; i++) p3.drawRectangle({ x: 10 + i * 30, y: 10, width: 20, height: 50, color: rgb(0, 0, 0) });
+p3.drawCircle({ x: 20, y: 75, size: 8, color: rgb(0.89, 0, 0.17) });
+const Lr = await lesDeler(new Uint8Array(await d3.save()), 600);
+sjekk(Lr.grupper.length === 2 && Lr.grupper.some((g) => g.deler.length === 5) && Lr.grupper.some((g) => g.deler.length === 1), `sort tekst og rød prikk er to elementer (${Lr.grupper.map((g) => g.navn + ":" + g.deler.length)})`);
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");
 }
