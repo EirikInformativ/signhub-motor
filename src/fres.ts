@@ -995,7 +995,10 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
     const pl = legUt(brikker, r, st, b.plate, pv);
     if ((globalThis as any).process?.env?.FRES_TID) console.log("legUt", r.length, st, pv, Date.now() - t0, "ms", pl.length);
     const [, , sx, sy] = bbox(pl[pl.length - 1].pl.flatMap((p) => p.geo));   // bare rammen trengs
-    const s: [number, number] = [pl.length, sx * sy];
+    // platen prises etter brukt lengde over hele bredden: kortest lengde paa siste plate vinner, saa lavest hoeyde
+    // (Eirik 27.11.2026: en 250 mm logo ble lagt i én rad 500 mm lang og 48 mm hoey, og hele bredden ble fakturert)
+    // (flere plater: siste plate legges uansett om med kortest lengde under, saa der holder arealet)
+    const s: [number, number] = [pl.length, pl.length === 1 ? Math.ceil(sx) * 1e5 + sy : sx * sy];
     if (!best || s[0] < best.s[0] || (s[0] === best.s[0] && s[1] < best.s[1])) best = { s, pl };
   }
   // siste plate prises etter brukt lengde over hele bredden: legg den om med kortest lengde
