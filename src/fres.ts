@@ -21,7 +21,7 @@ import { prisFres, STD_SATSER, type FresSatser } from "./frespris.ts";
 export const FRES_GEO = {
   platekant: 8,       // fresebane til platekant
   kappMinRest: 400,   // kapp resten av platen bare naar den er lengre enn dette
-  restBrukMm: 300,    // resten av bredden er en brukbar plate fra dette, og kappes av paa langs (Eirik 27.11.2026)
+  restBrukMm: 500,    // resten av bredden er en brukbar plate fra dette (Eirik 27.11.2026: 500 mm), og kappes av paa langs (Eirik 27.11.2026)
   klaring: 8,         // mellom fresebaner, og fra fresebane til regmerke
   regR: 3,            // regmerke, 6 mm sirkel
   regSide: 6,         // regmerkene ut fra motivets sidekant
