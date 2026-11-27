@@ -6,7 +6,7 @@ import { byggFresFiler as byggAlle } from "../src/frespdf.ts";
 // produksjonsfilene; korrektur og produksjonsskisse proeves for seg nederst
 const byggFresFiler = async (...a: Parameters<typeof byggAlle>) => (await byggAlle(...a)).filter((f) => !/_Korrektur_|_Produksjonsskisse_/.test(f.navn));
 import { prisFres, STD_SATSER, printRull } from "../src/frespris.ts";
-import { somPlateskilt, artboard } from "../src/fresskilt.ts";
+import { somPlateskilt, artboard, strekk } from "../src/fresskilt.ts";
 import { PDFDocument as PD, rgb as RGB } from "pdf-lib";
 import { arealMp, buffer, diff, avstand, union, bbox } from "../src/fresgeo.ts";
 
@@ -307,6 +307,10 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
   sjekk(Math.abs(x1 - x0 - 400) < 0.5 && Math.abs(y1 - y0 - 300) < 0.5, `fresebanen er artboardet: ${(x1 - x0).toFixed(1)} x ${(y1 - y0).toFixed(1)} mm`);
   sjekk(jS.plater.reduce((n, p) => n + p.plasseringer.length, 0) === 3, "tre skilt lagt ut");
   sjekk(jS.advarsler.every((t) => !/levende tekst/.test(t)), "ingen melding om levende tekst paa plateskilt");
+  // ulåste proporsjoner: 400 x 300 strukket til 400 x 150
+  const jT = await planleggFres({ ...bS, pdf: await strekk(pdfS, 0.5), antall: 1 });
+  const [u0, v0, u1, v1] = bbox(jT.deler[0].geo);
+  sjekk(Math.abs(u1 - u0 - 400) < 0.5 && Math.abs(v1 - v0 - 150) < 0.5, `strukket til 400 x 150: ${(u1 - u0).toFixed(1)} x ${(v1 - v0).toFixed(1)} mm`);
   const fS = await byggFresFiler(bS, jS);
   sjekk(fS.some((f) => /Print\+thru/.test(f.navn)) && fS.some((f) => / Fres /.test(f.navn)), `print- og fresefil: ${fS.map((f) => f.navn).join(" | ")}`);
 }

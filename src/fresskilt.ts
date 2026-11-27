@@ -38,3 +38,34 @@ export async function somPlateskilt(pdf: Uint8Array): Promise<Uint8Array> {
   p.setMediaBox(x, y, b, h);
   return await doc.save({ useObjectStreams: false });
 }
+
+/**
+ * Ulåste proporsjoner (Eirik 27.11.2026): bredde og høyde settes hver for seg. Innholdet strekkes
+ * loddrett med faktoren fy, og boksene (MediaBox, TrimBox, ArtBox, CropBox, BleedBox) følger med.
+ * Bredden skaleres som før av motoren, saa bare forholdet endres her.
+ */
+export async function strekk(pdf: Uint8Array, fy: number): Promise<Uint8Array> {
+  if (!(fy > 0) || Math.abs(fy - 1) < 1e-4) return pdf;
+  const doc = await PDFDocument.load(pdf, { ignoreEncryption: true, updateMetadata: false });
+  const p = doc.getPage(0);
+  const ctx = doc.context;
+  const foer = ctx.register(ctx.flateStream(`q 1 0 0 ${+fy.toFixed(6)} 0 0 cm\n`));
+  const etter = ctx.register(ctx.flateStream(`\nQ\n`));
+  const c = p.node.get(PDFName.of("Contents"));
+  const liste: PDFRef[] = [];
+  if (c instanceof PDFRef) {
+    const v = ctx.lookup(c);
+    if (v instanceof PDFArray) for (let i = 0; i < v.size(); i++) liste.push(v.get(i) as PDFRef); else liste.push(c);
+  } else if (c instanceof PDFArray) for (let i = 0; i < c.size(); i++) liste.push(c.get(i) as PDFRef);
+  p.node.set(PDFName.of("Contents"), ctx.obj([foer, ...liste, etter]));
+  const boks = (navn: string, set: (x: number, y: number, b: number, h: number) => void, get: () => { x: number; y: number; width: number; height: number }) => {
+    if (navn !== "MediaBox" && !p.node.get(PDFName.of(navn))) return;
+    const a = get(); set(a.x, a.y * fy, a.width, a.height * fy);
+  };
+  boks("MediaBox", (x, y, b, h) => p.setMediaBox(x, y, b, h), () => p.getMediaBox());
+  boks("CropBox", (x, y, b, h) => p.setCropBox(x, y, b, h), () => p.getCropBox());
+  boks("TrimBox", (x, y, b, h) => p.setTrimBox(x, y, b, h), () => p.getTrimBox());
+  boks("ArtBox", (x, y, b, h) => p.setArtBox(x, y, b, h), () => p.getArtBox());
+  boks("BleedBox", (x, y, b, h) => p.setBleedBox(x, y, b, h), () => p.getBleedBox());
+  return await doc.save({ useObjectStreams: false });
+}
