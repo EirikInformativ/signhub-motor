@@ -105,6 +105,20 @@ for (const pp of jm.plater) {
 }
 const fm = await byggFresFiler({ pdf: inf, breddeMm: 1000, plate: hvitPl, ordrenr: "999999", plateFarge: "#FFFFFF", fargeValg: { "#000000": "print", "#E3002B": "folie" }, folieKoder: { "#E3002B": "751-031" } }, jm);
 sjekk(fm.some((f) => f.navn.includes("Print")) && fm.some((f) => f.navn.includes("+ folie 751-031")), `printfil og fresefil med rød folie (${fm.map((f) => f.navn).join(" | ")})`);
+// valg per element (Eirik 27.11.2026)
+const { lesDeler } = await import("../src/fres.ts");
+const Li = await lesDeler(b.pdf, 4000);
+sjekk(Li.grupper.length === 2 && Li.grupper.some((g) => g.deler.length === 7), `Innovex: to elementer, ikon og tekst med 7 bokstaver (${Li.grupper.map((g) => g.navn + ":" + g.deler.length)})`);
+const ingen = await planleggFres({ ...b, plateFarge: "#FFFFFF", delValg: {} });
+sjekk(!ingen.deler.some((x) => x.print) && !ingen.thru && ingen.plater.every((p) => !p.merker.length), "ingen avhuking: hele skiltet i platens farge, ingen print");
+const fi0 = await byggFresFiler({ ...b, plateFarge: "#FFFFFF", delValg: {} }, ingen);
+sjekk(fi0.every((f) => f.navn.includes("Fres")), "bare fresefiler");
+const alt: Record<number, "print"> = {}; for (const x of Li.deler) alt[x.id] = "print";
+const allp = await planleggFres({ ...b, plateFarge: "#FFFFFF", delValg: alt });
+sjekk(allp.modus === "plateprint" && allp.deler.every((x) => x.print), `print på alt, også hvitt: printet følger utlegget (${allp.modus})`);
+sjekk(allp.plater.every((p) => p.thru && p.merker.length === 5), "printflate og regmerker på hver plate");
+const fia = await byggFresFiler({ ...b, plateFarge: "#FFFFFF", delValg: alt }, allp);
+sjekk(fia.filter((f) => f.navn.includes("Print+thru")).length === allp.plater.length, `én printfil per plate (${fia.map((f) => f.navn).join(" | ")})`);
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");
 }
