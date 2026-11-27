@@ -192,7 +192,8 @@ export function regmerker(gruppe: MultiPoly): { sentre: Pt[]; thru: [number, num
 /* 2. Utlegg paa plate                                                 */
 /* ------------------------------------------------------------------ */
 
-interface Variant { vinkel: number; kw: number; kh: number; ox: number; oy: number; ww: number; skift: Uint32Array[]; rader: Int32Array; }
+/** pc, pr, pl: kolonnen i kjernen med lengst sammenhengende opptatt strekk (start og lengde), til rask forhaandssjekk */
+interface Variant { vinkel: number; kw: number; kh: number; ox: number; oy: number; ww: number; skift: Uint32Array[]; rader: Int32Array; pc: number; pr: number; pl: number; }
 interface Brikke { del: number; kopi: number; geo: MultiPoly; hinder: MultiPoly; vinkler: number[]; var?: Variant[]; ar: number; sone?: string; }
 
 const B = FRES_GEO.klaring / 2;
@@ -218,7 +219,12 @@ function kjerne(hinder: MultiPoly, vinkel: number, res: number): Variant {
   for (let steg = 1 << Math.ceil(Math.log2(Math.max(kh, 1))); steg >= 1; steg >>= 1)
     for (let r = steg >> 1; r < kh; r += Math.max(steg, 1)) if (!sett[r]) { sett[r] = 1; rader.push(r); }
   for (let r = 0; r < kh; r++) if (!sett[r]) rader.push(r);
-  return { vinkel, kw, kh, ox, oy, ww, skift, rader: Int32Array.from(rader) };
+  let pc = 0, pr = 0, pl = 0;
+  for (let c = 0; c < kw; c++) for (let r = 0, n = 0; r <= kh; r++) {
+    if (r < kh && g[r * kw + c]) n++;
+    else { if (n > pl) { pl = n; pc = c; pr = r - n; } n = 0; }
+  }
+  return { vinkel, kw, kh, ox, oy, ww, skift, rader: Int32Array.from(rader), pc, pr, pl };
 }
 
 class Rutenett {
@@ -233,7 +239,18 @@ class Rutenett {
     }
     for (let j = 0; j < this.H; j++) for (let i = this.W; i < this.WW * 32; i++) this.sett(i, j);
   }
-  sett(i: number, j: number) { this.d[j * this.WW + (i >>> 5)] |= 1 << (i & 31); }
+  /** ledig strekk nedover fra hver celle, kolonnevis (i * H + j); bygges ved behov */
+  run: Uint16Array | null = null;
+  maks: Uint16Array | null = null;   // lengste ledige strekk per kolonne
+  sett(i: number, j: number) { this.d[j * this.WW + (i >>> 5)] |= 1 << (i & 31); this.run = null; this.maks = null; }
+  opptatt(i: number, j: number) { return (this.d[j * this.WW + (i >>> 5)] >>> (i & 31)) & 1; }
+  kolonneRun(i: number) {
+    const H = this.H, run = this.run!, o = i * H;
+    let n = 0, m = 0;
+    for (let j = H - 1; j >= 0; j--) { n = this.opptatt(i, j) ? 0 : n + 1; run[o + j] = n; if (n > m) m = n; }
+    this.maks![i] = m;
+  }
+  byggRun() { this.run = new Uint16Array(this.W * this.H); this.maks = new Uint16Array(this.W); for (let i = 0; i < this.W; i++) this.kolonneRun(i); return this.run; }
   /** kopi der rektanglene (mm) er opptatt */
   medRekter(r: [number, number, number, number][]): Rutenett {
     const n = this.medSperre(0);
@@ -246,7 +263,7 @@ class Rutenett {
   /** kopi der alle kolonner foer i0 er opptatt */
   medSperre(i0: number): Rutenett {
     const n = Object.create(Rutenett.prototype) as Rutenett;
-    Object.assign(n, { W: this.W, H: this.H, WW: this.WW, L: this.L, Bd: this.Bd, res: this.res, d: this.d.slice() });
+    Object.assign(n, { W: this.W, H: this.H, WW: this.WW, L: this.L, Bd: this.Bd, res: this.res, d: this.d.slice(), run: null, maks: null });
     for (let j = 0; j < this.H; j++) for (let i = 0; i < Math.min(i0, this.W); i++) n.sett(i, j);
     return n;
   }
@@ -262,70 +279,109 @@ class Rutenett {
   legg(v: Variant, x: number, y: number) {
     const base = x >>> 5, a = v.skift[x & 31];
     for (let r = 0; r < v.kh; r++) for (let w = 0; w < v.ww; w++) this.d[(y + r) * this.WW + base + w] |= a[r * v.ww + w];
+    if (this.run) for (let i = x; i < Math.min(this.W, x + v.kw); i++) this.kolonneRun(i);
   }
   /** strategi 0: lavest x forst; 1: lavest y forst */
-  finn(v: Variant, st: number, grense = Infinity): [number, number] | null {
+  /** start: foerste posisjon i soekeretningen som kan vaere ledig (fra forrige kopi paa samme plate) */
+  finn(v: Variant, st: number, grense = Infinity, start: [number, number] = [0, 0]): [number, number] | null {
     let mx = this.W - v.kw, my = this.H - v.kh;
     if (st === 0) mx = Math.min(mx, grense - v.kw); else my = Math.min(my, grense - v.kh);
     if (mx < 0 || my < 0) return null;
-    if (st === 0) { for (let x = 0; x <= mx; x++) for (let y = 0; y <= my; y++) if (!this.kolliderer(v, x, y)) return [x, y]; }
-    else { for (let y = 0; y <= my; y++) for (let x = 0; x <= mx; x++) if (!this.kolliderer(v, x, y)) return [x, y]; }
+    // forhaandssjekk: kjernens lengste kolonnestrekk maa ha like langt ledig strekk under seg i platen
+    const run = this.run ?? this.byggRun(), H = this.H, pc = v.pc, pr = v.pr, pl = v.pl;
+    const maks = this.maks!;
+    if (st === 0) {
+      for (let x = start[0]; x <= mx; x++) {
+        if (maks[x + pc] < pl) continue;              // ingen plass i hele kolonnen
+        const o = (x + pc) * H + pr;
+        for (let y = x === start[0] ? start[1] : 0; y <= my;) {
+          const k = run[o + y];
+          if (k < pl) { y += k + 1; continue; }        // hopp forbi det opptatte
+          if (!this.kolliderer(v, x, y)) return [x, y];
+          y++;
+        }
+      }
+    } else {
+      for (let y = start[1]; y <= my; y++) for (let x = y === start[1] ? start[0] : 0; x <= mx; x++)
+        if (maks[x + pc] >= pl && run[(x + pc) * H + y + pr] >= pl && !this.kolliderer(v, x, y)) return [x, y];
+    }
     return null;
   }
 }
 
 let KANT_X = FRES_GEO.platekant;
 let PRINT_SONE_SPERRES = false;
-function legUt(brikker: Brikke[], rekkef: number[], st: number, plate: FresPlate) {
+/** deler lagt ut totalt over alle forsoek (styrer tiden ved store antall) */
+const UTLEGG_BUDSJETT = 400;
+/** dreide kjerner per hinder; kopiene av samme del deler hinder og dermed kjerner */
+const KJERNER = new WeakMap<MultiPoly, Variant[]>();
+/** platevis: fyll én plate ferdig med det som faar plass (stoerst foerst) foer neste aapnes */
+function legUt(brikker: Brikke[], rekkef: number[], st: number, plate: FresPlate, platevis = false) {
   const res = FRES_GEO.res;
-  const plater: { nett: Rutenett; pl: Plassering[]; maxX: number; soner: FolieSone[]; sperretSoner?: boolean }[] = [];
+  const plater: { nett: Rutenett; pl: Plassering[]; maxX: number; soner: FolieSone[]; sperretSoner?: boolean; full: Set<number>; fra: Map<string, [number, number]> }[] = [];
+  const nyPlate = () => { const P = { nett: new Rutenett(plate.lengde, plate.bredde, res, KANT_X), pl: [] as Plassering[], maxX: 0, soner: [] as FolieSone[], sperretSoner: undefined as boolean | undefined, full: new Set<number>(), fra: new Map<string, [number, number]>() }; plater.push(P); return P; };
+  const prov = (P: (typeof plater)[number], b: Brikke): boolean => {
+    if (!b.var) { b.var = KJERNER.get(b.hinder) ?? b.vinkler.map((a) => kjerne(b.hinder, a, res)); KJERNER.set(b.hinder, b.var); }
+      // en plate blir bare fullere: fikk en kopi av samme del ikke plass, faar ingen senere kopi det heller
+    if (P.full.has(b.del)) return false;
+    // ny folie paa platen: elementene i den fargen begynner etter forrige sone
+    let sperre = -1;
+    const naa = P.soner[P.soner.length - 1];
+    if (b.sone && naa && naa.farge !== b.sone) {
+      if (P.soner.some((z) => z.farge === b.sone)) return false;   // fargen er allerede ferdig paa denne platen
+      const ekstra = naa.farge === "print" && PRINT_SONE_SPERRES ? FRES_GEO.regSide + 2 * FRES_GEO.regR + FRES_GEO.thruUtenfor : 0;
+      sperre = Math.ceil((naa.x1 + FRES_GEO.klaring + ekstra) / res);
+    }
+    let nett = sperre > 0 ? P.nett.medSperre(sperre) : P.nett;
+    // elementer uten folie skal ikke ligge under en foliesone
+    if (!b.sone && !P.sperretSoner && P.soner.some((z) => z.farge !== "print" || PRINT_SONE_SPERRES)) {
+      const ekstra = FRES_GEO.regSide + 2 * FRES_GEO.regR + FRES_GEO.thruUtenfor + FRES_GEO.klaring;
+      nett = P.nett.medRekter(P.soner.filter((z) => z.farge !== "print" || PRINT_SONE_SPERRES).map((z) => z.farge === "print"
+        ? [z.x0 - ekstra, z.y0 - FRES_GEO.thruUtenfor - FRES_GEO.klaring, z.x1 + ekstra, z.y1 + FRES_GEO.thruUtenfor + FRES_GEO.klaring] as [number, number, number, number]
+        : [z.x0, z.y0 - FRES_GEO.platekant, z.x1 + FRES_GEO.klaring / 2, z.y1 + FRES_GEO.platekant] as [number, number, number, number]));
+      P.sperretSoner = true;
+    }
+    let best: { s: number; v: Variant; x: number; y: number } | null = null;
+    const sorterte = [...b.var].sort((a, c) => st === 0 ? a.kw - c.kw : a.kh - c.kh);
+    for (const v of sorterte) {
+      // platen blir bare fullere: neste kopi av samme del og vinkel kan ikke ligge foer forrige fant plass
+      const nk = `${b.del}|${v.vinkel}|${st}`;
+      const f = nett.finn(v, st, best ? Math.floor(best.s / 1e4) : Infinity, P.fra.get(nk));
+      if (!f) continue;
+      P.fra.set(nk, f);
+      const s = st === 0 ? (f[0] + v.kw) * 1e4 + f[1] + v.kh : (f[1] + v.kh) * 1e4 + f[0] + v.kw;
+      if (!best || s < best.s) best = { s, v, x: f[0], y: f[1] };
+    }
+    if (!best) { if (P.pl.length === 0) throw new Error(`${b.del >= 0 ? "Et element" : "Printgruppen"} får ikke plass på platen ${plate.lengde} x ${plate.bredde} mm.`); P.full.add(b.del); return false; }
+    if (nett !== P.nett) P.nett = nett;
+    P.nett.legg(best.v, best.x, best.y);
+    const dx = best.x * res - best.v.ox, dy = best.y * res - best.v.oy;
+    const geo = flytt(roter(b.geo, best.v.vinkel), dx, dy);
+    P.pl.push({ del: b.del, kopi: b.kopi, vinkel: best.v.vinkel, dx, dy, geo });
+    const gx = b.sone === "print" ? bbox(flytt(roter(b.hinder, best.v.vinkel), dx, dy)) : bbox(geo);
+    P.maxX = Math.max(P.maxX, bbox(geo)[2]);
+    if (b.sone) {
+      const z = P.soner[P.soner.length - 1];
+      if (z && z.farge === b.sone) { z.x1 = Math.max(z.x1, gx[2]); z.y0 = Math.min(z.y0, gx[1]); z.y1 = Math.max(z.y1, gx[3]); }
+      else P.soner.push({ farge: b.sone, x0: z ? z.x1 + FRES_GEO.klaring / 2 : 0, x1: gx[2], y0: gx[1], y1: gx[3] });
+    }
+    return true;
+  };
+  if (platevis) {
+    let rest = [...rekkef];
+    while (rest.length) {
+      const P = nyPlate();
+      const igjen: number[] = [];
+      for (const bi of rest) if (!prov(P, brikker[bi])) igjen.push(bi);
+      if (igjen.length === rest.length) throw new Error("Et element får ikke plass på platen.");
+      rest = igjen;
+    }
+    return plater;
+  }
   for (const bi of rekkef) {
     const b = brikker[bi];
-    b.var ??= b.vinkler.map((a) => kjerne(b.hinder, a, res));
     let lagt = false;
-    for (let p = 0; p <= plater.length && !lagt; p++) {
-      if (p === plater.length) plater.push({ nett: new Rutenett(plate.lengde, plate.bredde, res, KANT_X), pl: [], maxX: 0, soner: [] });
-      const P = plater[p];
-      // ny folie paa platen: elementene i den fargen begynner etter forrige sone
-      let sperre = -1;
-      const naa = P.soner[P.soner.length - 1];
-      if (b.sone && naa && naa.farge !== b.sone) {
-        if (P.soner.some((z) => z.farge === b.sone)) continue;   // fargen er allerede ferdig paa denne platen
-        const ekstra = naa.farge === "print" && PRINT_SONE_SPERRES ? FRES_GEO.regSide + 2 * FRES_GEO.regR + FRES_GEO.thruUtenfor : 0;
-        sperre = Math.ceil((naa.x1 + FRES_GEO.klaring + ekstra) / res);
-      }
-      let nett = sperre > 0 ? P.nett.medSperre(sperre) : P.nett;
-      // elementer uten folie skal ikke ligge under en foliesone
-      if (!b.sone && !P.sperretSoner && P.soner.some((z) => z.farge !== "print" || PRINT_SONE_SPERRES)) {
-        const ekstra = FRES_GEO.regSide + 2 * FRES_GEO.regR + FRES_GEO.thruUtenfor + FRES_GEO.klaring;
-        nett = P.nett.medRekter(P.soner.filter((z) => z.farge !== "print" || PRINT_SONE_SPERRES).map((z) => z.farge === "print"
-          ? [z.x0 - ekstra, z.y0 - FRES_GEO.thruUtenfor - FRES_GEO.klaring, z.x1 + ekstra, z.y1 + FRES_GEO.thruUtenfor + FRES_GEO.klaring] as [number, number, number, number]
-          : [z.x0, z.y0 - FRES_GEO.platekant, z.x1 + FRES_GEO.klaring / 2, z.y1 + FRES_GEO.platekant] as [number, number, number, number]));
-        P.sperretSoner = true;
-      }
-      let best: { s: number; v: Variant; x: number; y: number } | null = null;
-      const sorterte = [...b.var].sort((a, c) => st === 0 ? a.kw - c.kw : a.kh - c.kh);
-      for (const v of sorterte) {
-        const f = nett.finn(v, st, best ? Math.floor(best.s / 1e4) : Infinity);
-        if (!f) continue;
-        const s = st === 0 ? (f[0] + v.kw) * 1e4 + f[1] + v.kh : (f[1] + v.kh) * 1e4 + f[0] + v.kw;
-        if (!best || s < best.s) best = { s, v, x: f[0], y: f[1] };
-      }
-      if (!best) { if (P.pl.length === 0) throw new Error(`${b.del >= 0 ? "Et element" : "Printgruppen"} får ikke plass på platen ${plate.lengde} x ${plate.bredde} mm.`); continue; }
-      if (nett !== P.nett) P.nett = nett;
-      P.nett.legg(best.v, best.x, best.y);
-      const dx = best.x * res - best.v.ox, dy = best.y * res - best.v.oy;
-      const geo = flytt(roter(b.geo, best.v.vinkel), dx, dy);
-      P.pl.push({ del: b.del, kopi: b.kopi, vinkel: best.v.vinkel, dx, dy, geo });
-      const gx = b.sone === "print" ? bbox(flytt(roter(b.hinder, best.v.vinkel), dx, dy)) : bbox(geo);
-      P.maxX = Math.max(P.maxX, bbox(geo)[2]);
-      if (b.sone) {
-        const z = P.soner[P.soner.length - 1];
-        if (z && z.farge === b.sone) { z.x1 = Math.max(z.x1, gx[2]); z.y0 = Math.min(z.y0, gx[1]); z.y1 = Math.max(z.y1, gx[3]); }
-        else P.soner.push({ farge: b.sone, x0: z ? z.x1 + FRES_GEO.klaring / 2 : 0, x1: gx[2], y0: gx[1], y1: gx[3] });
-      }
-      lagt = true;
-    }
+    for (let p = 0; p <= plater.length && !lagt; p++) lagt = prov(p === plater.length ? nyPlate() : plater[p], b);
   }
   return plater;
 }
@@ -609,15 +665,15 @@ export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
     if (Math.min(bT, hT) > FRES_GEO.maksPrint) adv.push(`Printflaten er ${bT.toFixed(0)} x ${hT.toFixed(0)} mm, bredere enn ${FRES_GEO.maksPrint} mm på begge ledd.`);
   }
   const brikker: Brikke[] = [];
+  // hinderet regnes én gang per del; kopiene deler det, og dermed de dreide kjernene
+  const gruppeHinder = gruppe ? union(buffer(gruppe, B), buffer(union(...merker.map(([x, y]) => sirkel(x, y, FRES_GEO.regR))), B)) : null;
+  const delHinder = new Map(L.deler.map((d) => [d.id, buffer(d.geo, B)]));
+  const vinkler15: number[] = []; for (let a = 0; a < 360; a += 15) vinkler15.push(a);
   for (let c = 0; c < antall; c++) {
-    if (gruppe) {
-      const mU = union(...merker.map(([x, y]) => sirkel(x, y, FRES_GEO.regR)));
-      brikker.push({ del: -1, kopi: c, geo: gruppe, hinder: union(buffer(gruppe, B), buffer(mU, B)), vinkler: [0, 90, 180, 270], ar: 1e12, sone: soneAv.size ? "print" : undefined });
-    }
+    if (gruppe) brikker.push({ del: -1, kopi: c, geo: gruppe, hinder: gruppeHinder!, vinkler: [0, 90, 180, 270], ar: 1e12, sone: soneAv.size ? "print" : undefined });
     const blandet = modus === "plateprint" && L.deler.some((d) => !d.print);
     for (const d of L.deler) if (!d.print || modus === "plateprint") {
-      const v: number[] = []; for (let a = 0; a < 360; a += 15) v.push(a);
-      brikker.push({ del: d.id, kopi: c, geo: d.geo, hinder: buffer(d.geo, B), vinkler: v, ar: d.areal, sone: blandet && d.print ? "print" : soneAv.get(d.id) });
+      brikker.push({ del: d.id, kopi: c, geo: d.geo, hinder: delHinder.get(d.id)!, vinkler: vinkler15, ar: d.areal, sone: blandet && d.print ? "print" : soneAv.get(d.id) });
     }
   }
   // rekkefolger: stoerst forst, saa tilfeldige (fast fro), to strategier
@@ -636,8 +692,17 @@ export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
     for (const r of rekker) r.sort((a, c) => rang(a) - rang(c));
   }
   let best: { s: [number, number]; pl: ReturnType<typeof legUt> } | null = null;
-  for (const r of rekker) for (const st of [0, 1]) {
-    const pl = legUt(brikker, r, st, b.plate);
+  // antall forsoek foelger jobbstoerrelsen: ca. 400 deler utlagt totalt, minst begge strategier paa stoerst-foerst
+  // platevis (fyll én plate ferdig, stoerst foerst) proeves alltid; den er best naar det er mange like kopier
+  // kopi for kopi, stoerst foerst innen hver kopi: platene faar en blanding av store og smaa deler
+  const perKopi = [...idx].sort((a, c) => brikker[a].kopi - brikker[c].kopi || brikker[c].ar - brikker[a].ar);
+  if (soneAv.size || (modus === "plateprint" && L.deler.some((d) => !d.print))) { const rang = (i: number) => { const z = brikker[i].sone; return z === "print" ? -1 : z ? folieFarger!.indexOf(z) : 1e9; }; perKopi.sort((a, c) => rang(a) - rang(c)); }
+  const forsokPar: [number[], number, boolean][] = [[perKopi, 0, true], [perKopi, 1, true], [rekker[0], 0, true], [rekker[0], 1, true], ...rekker.flatMap((r) => [0, 1].map((st) => [r, st, false] as [number[], number, boolean]))];
+  const maksPar = Math.max(6, Math.min(forsokPar.length, Math.floor(UTLEGG_BUDSJETT / Math.max(1, brikker.length))));
+  for (const [r, st, pv] of forsokPar.slice(0, maksPar)) {
+    const t0 = Date.now();
+    const pl = legUt(brikker, r, st, b.plate, pv);
+    if ((globalThis as any).process?.env?.FRES_TID) console.log("legUt", r.length, st, pv, Date.now() - t0, "ms", pl.length);
     const siste = union(...pl[pl.length - 1].pl.map((p) => p.geo)), [, , sx, sy] = bbox(siste);
     const s: [number, number] = [pl.length, sx * sy];
     if (!best || s[0] < best.s[0] || (s[0] === best.s[0] && s[1] < best.s[1])) best = { s, pl };
