@@ -52,7 +52,7 @@ export const STD_SATSER: FresSatser = {
   plateInnprisM2: 625.92,
   maskinTimekost: 1060,
   arbeidTimekost: 561,
-  paaslagPlate: 1.5,             // Eirik 27.11.2026: 150 %
+  paaslagPlate: 3.0,             // Eirik 27.11.2026: 150 %, saa 300 % (store logoer bærer mer, smaa nesten ikke)
   paaslagRest: 0.3,
   paaslagMaskin: 1.5,
   paaslagArbeid: 1.5,             // Eirik 27.11.2026: 50 til 100 til 150 %
@@ -64,7 +64,7 @@ export const STD_SATSER: FresSatser = {
   appliseringMinPerM2: 1,
   haandteringMinPerObjekt: 0.35,
   haandteringMinPerOA: 5,
-  betjeningAndel: 0.25,
+  betjeningAndel: 0.5,             // Eirik 27.11.2026: dekker ogsaa haandtering (plukk, rens, pakk én og én logo)
   tomgangFaktor: 1.1,
   senkMm: 100,                    // Eirik 27.11.2026: ca. 10 cm per bane
   senkMmPerS: 10,                 // Eirik 27.11.2026: ca. 10 mm/s
@@ -139,8 +139,8 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
   linjer.push({ navn: "Oppstart og avslutning", detalj: `${s.oppstartMin} min oppstart (plate, fil, oppsett) + ${s.avslutningMin} min avslutning (rydde, avfall, pakke, kvalitetssikre), fast utpris`, mengde: `${bolkMin} min`, inn: bolkMin / 60 * s.arbeidTimekost, ut: s.oppstartUt, type: "arbeid" });
   const arbeid = [
     { navn: `Platebytte (${j.plater.length - 1} stk)`, min: s.plateByttMin * (j.plater.length - 1) },
-    { navn: `Håndtering (${t.objekter} objekter, O/A ${t.oa.toFixed(3)})`, min: t.objekter * (s.haandteringMinPerObjekt + s.haandteringMinPerOA * t.oa) },
-    { navn: `Betjening (${Math.round(s.betjeningAndel * 100)} % av maskintiden)`, min: s.betjeningAndel * maskinMin },
+    // ingen egen haandtering: O/A hoerer til utskaaret folie, ikke fres; betjeningen dekker plukk og pakking (Eirik 27.11.2026)
+    { navn: `Betjening og håndtering (${Math.round(s.betjeningAndel * 100)} % av maskintiden)`, min: s.betjeningAndel * maskinMin },
   ];
   if (j.lag) arbeid.push({ navn: `Folie oppå, lagvis (${j.lag.ark.length} filer, ${j.lag.stk} stk x ${j.lag.farger} farger)`, min: (s.lagOppstartMin ?? 10) * j.lag.ark.length + (s.lagMinPerStk ?? 3) * j.lag.stk * j.lag.farger });
   const applM2 = t.printM2 + t.folieM2;

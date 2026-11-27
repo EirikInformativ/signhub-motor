@@ -46,8 +46,9 @@ for (const f of filer) {
   sjekk(!/\/Subtype\s*\/Form/.test(s), `${f.navn}: ingen Form XObject`);
 }
 const pris = prisFres(j, plate, { antall: 1, fals: false });
-const h = pris.arbeid.find((a) => a.navn.startsWith("Håndtering"))!;
-sjekk(Math.abs(h.min - 10) < 1, `håndtering ${h.min.toFixed(1)} min (Innovex ca. 10)`);
+// ingen egen haandtering i fres; betjeningen (50 % av maskintiden) dekker den (Eirik 27.11.2026)
+const h = pris.arbeid.find((a) => a.navn.startsWith("Betjening og håndtering"))!;
+sjekk(!pris.arbeid.some((a) => a.navn.startsWith("Håndtering")) && Math.abs(h.min - 0.5 * pris.maskinMin) < 0.01, `betjening og håndtering ${h.min.toFixed(1)} min = 50 % av maskintiden`);
 console.log(`maskin ${pris.maskinMin.toFixed(1)} min, arbeid ${pris.arbeidMin.toFixed(1)} min, inn ${pris.innpris.toFixed(0)}, ut ${pris.utpris.toFixed(0)}, DG ${(pris.dg * 100).toFixed(1)} %`);
 const falt = prisFres(j, plate, { antall: 1, fals: true });
 sjekk(falt.utpris > pris.utpris, `fals gir hoeyere pris (${(falt.utpris - pris.utpris).toFixed(0)} kr)`);
