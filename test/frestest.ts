@@ -125,6 +125,26 @@ for (let i = 0; i < 5; i++) p3.drawRectangle({ x: 10 + i * 30, y: 10, width: 20,
 p3.drawCircle({ x: 20, y: 75, size: 8, color: rgb(0.89, 0, 0.17) });
 const Lr = await lesDeler(new Uint8Array(await d3.save()), 600);
 sjekk(Lr.grupper.length === 2 && Lr.grupper.some((g) => g.deler.length === 5) && Lr.grupper.some((g) => g.deler.length === 1), `sort tekst og rød prikk er to elementer (${Lr.grupper.map((g) => g.navn + ":" + g.deler.length)})`);
+// Fasit: Informativ-logoen hvit med rød prikk, 4000 mm på PVC hvit 19 (Eirik 27.11.2026:
+// prikken dukket opp både som eget element og i element 2)
+const infH = new Uint8Array(readFileSync("informativ_hvit.pdf"));
+const Lh = await lesDeler(infH, 4000);
+const fargeAv = (id: number) => Lh.deler.find((x) => x.id === id)!.farge;
+const rod = Lh.grupper.find((g) => g.deler.every((id) => fargeAv(id) === "#FF0000"));
+const hvitG = Lh.grupper.find((g) => g.deler.every((id) => fargeAv(id) === "#FFFFFF"));
+sjekk(Lh.grupper.length === 2 && rod?.deler.length === 1 && hvitG?.deler.length === 11, `Informativ: rød prikk og 11 hvite deler, hver for seg (${Lh.grupper.map((g) => g.navn + ":" + g.deler.length)})`);
+const bh = { pdf: infH, breddeMm: 4000, plate, ordrenr: "999999", produkt: "Logo", foliekode: "3165-215", plateFarge: "#FFFFFF" };
+const hI = await planleggFres({ ...bh, delValg: {} });
+const fhI = await byggFresFiler({ ...bh, delValg: {} }, hI);
+sjekk(fhI.every((f) => f.navn.includes("Fres")) && hI.plater.reduce((s, p) => s + p.plasseringer.length, 0) === 12, `Informativ uten valg: bare fres, 12 deler (${fhI.map((f) => f.navn).join(" | ")})`);
+const altH: Record<number, "print"> = {}; for (const x of Lh.deler) altH[x.id] = "print";
+const hP = await planleggFres({ ...bh, delValg: altH });
+const nP = hP.plater.reduce((s, p) => s + p.plasseringer.filter((q) => q.del >= 0).length, 0);
+sjekk(hP.modus === "plateprint" && nP === 12, `Informativ print på alt: plateprint, prikken én gang (${hP.modus}, ${nP} plasseringer)`);
+const folH: Record<number, string> = {}; for (const x of Lh.deler) folH[x.id] = x.farge === "#FF0000" ? "folie" : "ingen";
+const hF = await planleggFres({ ...bh, delValg: folH as any, delFolie: Object.fromEntries(rod!.deler.map((id) => [id, "751-031"])) });
+const fhF = await byggFresFiler({ ...bh, delValg: folH as any, delFolie: Object.fromEntries(rod!.deler.map((id) => [id, "751-031"])) }, hF);
+sjekk(hF.modus === "folie" && fhF.some((f) => f.navn.includes("+ folie 751-031")) && !fhF.some((f) => f.navn.includes("Print")), `Informativ prikk i folie: ingen print, fresefil med folie (${fhF.map((f) => f.navn).join(" | ")})`);
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");
 }
