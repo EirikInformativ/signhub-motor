@@ -6,6 +6,8 @@ import { byggFresFiler as byggAlle } from "../src/frespdf.ts";
 // produksjonsfilene; korrektur og produksjonsskisse proeves for seg nederst
 const byggFresFiler = async (...a: Parameters<typeof byggAlle>) => (await byggAlle(...a)).filter((f) => !/_Korrektur_|_Produksjonsskisse_/.test(f.navn));
 import { prisFres, STD_SATSER, printRull } from "../src/frespris.ts";
+import { somPlateskilt, artboard } from "../src/fresskilt.ts";
+import { PDFDocument as PD, rgb as RGB } from "pdf-lib";
 import { arealMp, buffer, diff, avstand, union, bbox } from "../src/fresgeo.ts";
 
 async function main() {
@@ -286,6 +288,27 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
   const r4 = printRull(Array.from({ length: 4 }, () => [640, 410] as [number, number]), 1300);
   sjekk(r4.some((x) => x.bredde <= 1300 && x.lengde === 820), `fire skilt: to og to i bredden, 820 mm lengde (${JSON.stringify(r4)})`);
   sjekk(STD_SATSER.printMinM2 === 0, "ingen minstedebitering paa print");
+}
+// plateskilt (Eirik 27.11.2026): artboardet er skiltet, alt paa det printes, platen freses langs artboardet
+{
+  const d = await PD.create(); const mm = 72 / 25.4; const pg = d.addPage([400 * mm, 300 * mm]);
+  pg.drawRectangle({ x: -10 * mm, y: 0, width: 420 * mm, height: 60 * mm, color: RGB(0.8, 0.1, 0.1) });
+  pg.drawCircle({ x: 200 * mm, y: 180 * mm, size: 60 * mm, color: RGB(0.1, 0.2, 0.7) });
+  const org = await d.save();
+  const a = await artboard(org);
+  sjekk(Math.abs(a.breddeMm - 400) < 0.1 && Math.abs(a.hoydeMm - 300) < 0.1, `artboardet er 400 x 300 mm (${a.breddeMm.toFixed(1)} x ${a.hoydeMm.toFixed(1)})`);
+  const pdfS = await somPlateskilt(org);
+  const plS = { kode: "851500", navn: "Vikubond hvit 3mm", lengde: 2000, bredde: 1000, pass: 1, mmPerS: 60 };
+  const bS = { pdf: pdfS, breddeMm: 400, plate: plS, ordrenr: "999999", produkt: "Skilt", antall: 3, plateFarge: "#FFFFFF", plateskilt: true, delValg: { 0: "print" as const } };
+  const jS = await planleggFres(bS);
+  const d0 = jS.deler[0];
+  const [x0, y0, x1, y1] = bbox(d0.geo);
+  sjekk(jS.deler.length === 1 && d0.hull === 0, `plateskiltet er ett element uten hull (${jS.deler.length}, ${d0.hull} hull)`);
+  sjekk(Math.abs(x1 - x0 - 400) < 0.5 && Math.abs(y1 - y0 - 300) < 0.5, `fresebanen er artboardet: ${(x1 - x0).toFixed(1)} x ${(y1 - y0).toFixed(1)} mm`);
+  sjekk(jS.plater.reduce((n, p) => n + p.plasseringer.length, 0) === 3, "tre skilt lagt ut");
+  sjekk(jS.advarsler.every((t) => !/levende tekst/.test(t)), "ingen melding om levende tekst paa plateskilt");
+  const fS = await byggFresFiler(bS, jS);
+  sjekk(fS.some((f) => /Print\+thru/.test(f.navn)) && fS.some((f) => / Fres /.test(f.navn)), `print- og fresefil: ${fS.map((f) => f.navn).join(" | ")}`);
 }
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");

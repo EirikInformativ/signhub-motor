@@ -73,6 +73,8 @@ export interface FresBestilling {
   /** element med flere farger og innfarget folie: foliekode per farge (hex) som skjæres lagvis oppå,
    *  med utskåret folie-motoren (Eirik 27.11.2026, Byggoppdrag) */
   delLagFolie?: Record<number, Record<string, string>>;
+  /** plateskilt: hele artboardet er skiltet, innholdet printes (pdf er gjort om med somPlateskilt) */
+  plateskilt?: boolean;
   /** rekkefolger aa proeve i utlegget (flere gir tettere, tar lengre tid) */
   forsok?: number;
 }
@@ -877,7 +879,8 @@ async function planleggMedDeler(b: FresBestilling, L: Lest): Promise<FresJobb> {
 
 export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean }, L: Awaited<ReturnType<typeof lesDeler>>): Promise<FresJobb> {
   const adv: string[] = [];
-  if (L.levendeTekst) adv.push("Logoen har levende tekst som ikke er gjort om til kurver. Den er IKKE med i fresefilene.");
+  // plateskilt: teksten printes med resten av artboardet, den skal ikke freses
+  if (L.levendeTekst && !b.plateskilt) adv.push("Logoen har levende tekst som ikke er gjort om til kurver. Den er IKKE med i fresefilene.");
   const antall = Math.max(1, b.antall ?? 1);
   const lik = (a: string, c: string) => {
     if (c === "klar") return false;

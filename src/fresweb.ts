@@ -5,6 +5,7 @@ import { byggFresFiler as bygg } from "./frespdf.ts";
 export { fresTall, lesDeler, FRES_GEO, plateSignatur };
 export { prisFres, STD_SATSER } from "./frespris.ts";
 export { inniMp, bbox } from "./fresgeo.ts";
+export { somPlateskilt, artboard } from "./fresskilt.ts";
 
 /** Egne meldinger fra motoren er paa norsk; alt annet er en intern feil. */
 const egen = (m: string) => /får ikke plass|Printdelen|plate|element|logo/i.test(m) && !/SweepLine|segment #|undefined|null|TypeError/i.test(m);
