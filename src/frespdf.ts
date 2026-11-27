@@ -13,7 +13,7 @@ import {
   PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFString, decodePDFRawStream,
 } from "pdf-lib";
 import { separasjon } from "./skjaereform.ts";
-import { byggKorrektur, byggProduksjonsskisse } from "./fresskisse.ts";
+import { byggKorrektur, byggProduksjonsskisse, feltTekst } from "./fresskisse.ts";
 import { FRES_GEO, plateSignatur, type FresBestilling, type FresJobb } from "./fres.ts";
 import { bbox, buffer, type Pt } from "./fresgeo.ts";
 import type { MultiPoly } from "./pdfbaner.ts";
@@ -365,7 +365,7 @@ export async function byggFresFiler(b: FresBestilling, j: FresJobb): Promise<Fre
       beskrivelse: `${p.plasseringer.length} elementer, ${p.brukt[0].toFixed(0)} x ${p.brukt[1].toFixed(0)} mm av platen` +
         (b.fals ? `. Fals 1 mm utenfor ytterkanten (eget lag)` : "") +
         (p.kapp ? `. Kapp på tvers ved ${p.kapp.x.toFixed(0)} mm, rest ${(b.plate.lengde - p.kapp.x).toFixed(0)} mm` : "") +
-        (p.soner?.length ? `. Folie før fresing: ${p.soner.map((z) => `${b.folieKoder?.[z.farge] ?? z.farge} fra ${z.x0.toFixed(0)} til ${z.x1.toFixed(0)} mm`).join(", ")}` : "") });
+        (p.soner?.length ? `. Folie før fresing: ${p.soner.map((z) => feltTekst(z, b.folieKoder?.[z.farge] ?? z.farge)).join("; ")}` : "") });
   }
   for (const f of j.lag?.filer ?? []) filer.push({ navn: f.navn, data: f.data, beskrivelse: "Folie oppå, lagvis: skjæres i utskåret folie-motoren og legges på etter fresingen" } as any);
   // korrektur og produksjonsskisse er en del av filpakken (Eirik 27.11.2026); feiler de, kommer resten likevel

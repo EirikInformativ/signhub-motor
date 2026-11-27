@@ -32,6 +32,11 @@ export const FRES_GEO = {
   bro: [7, 6, 5],
   res: 2,             // rutenett i utlegget
   maksPrint: 1300,
+  // innfarget folie over platen (Eirik 27.11.2026: produksjonen maa vite hvor stort feltet er og hvor det ligger,
+  // og ingen bit av feil farge skal havne paa et element): feltet gaar folieKant forbi elementene i fargen,
+  // legges inn til platekanten naar det er naer den, og elementer i andre farger holdes folieSikker unna feltet
+  folieKant: 5,
+  folieSikker: 10,
 };
 
 export interface FresPlate {
@@ -393,6 +398,16 @@ let PRINT_SONE_SPERRES = false;
 const UTLEGG_BUDSJETT = 400;
 /** dreide kjerner per hinder; kopiene av samme del deler hinder og dermed kjerner */
 const KJERNER = new WeakMap<MultiPoly, Variant[]>();
+/** Foliefeltet som skjæres og legges paa platen: elementene i fargen + folieKant, inn til platekanten naar det er naer. */
+export function foliefelt(z: FolieSone, plate: { lengde: number; bredde: number }): [number, number, number, number] {
+  const k = FRES_GEO.folieKant, naer = FRES_GEO.platekant + k;
+  let x0 = z.x0 - k, y0 = z.y0 - k, x1 = z.x1 + k, y1 = z.y1 + k;
+  if (x0 < naer) x0 = 0; if (y0 < naer) y0 = 0;
+  if (x1 > plate.lengde - naer) x1 = plate.lengde; if (y1 > plate.bredde - naer) y1 = plate.bredde;
+  return [Math.max(0, x0), Math.max(0, y0), Math.min(plate.lengde, x1), Math.min(plate.bredde, y1)];
+}
+const utvid = (r: [number, number, number, number], d: number): [number, number, number, number] => [r[0] - d, r[1] - d, r[2] + d, r[3] + d];
+
 /** platevis: fyll én plate ferdig med det som faar plass (stoerst foerst) foer neste aapnes */
 function legUt(brikker: Brikke[], rekkef: number[], st: number, plate: FresPlate, platevis = false) {
   const res = FRES_GEO.res;
@@ -408,7 +423,7 @@ function legUt(brikker: Brikke[], rekkef: number[], st: number, plate: FresPlate
     if (b.sone && naa && naa.farge !== b.sone) {
       if (P.soner.some((z) => z.farge === b.sone)) return false;   // fargen er allerede ferdig paa denne platen
       const ekstra = naa.farge === "print" && PRINT_SONE_SPERRES ? FRES_GEO.regSide + 2 * FRES_GEO.regR + FRES_GEO.thruUtenfor : 0;
-      sperre = Math.ceil((naa.x1 + FRES_GEO.klaring + ekstra) / res);
+      sperre = Math.ceil((naa.x1 + (naa.farge === "print" ? FRES_GEO.klaring : 2 * FRES_GEO.folieKant + FRES_GEO.folieSikker) + ekstra) / res);
     }
     let nett = sperre > 0 ? P.nett.medSperre(sperre) : P.nett;
     // elementer uten folie skal ikke ligge under en foliesone
@@ -416,7 +431,7 @@ function legUt(brikker: Brikke[], rekkef: number[], st: number, plate: FresPlate
       const ekstra = FRES_GEO.regSide + 2 * FRES_GEO.regR + FRES_GEO.thruUtenfor + FRES_GEO.klaring;
       nett = P.nett.medRekter(P.soner.filter((z) => z.farge !== "print" || PRINT_SONE_SPERRES).map((z) => z.farge === "print"
         ? [z.x0 - ekstra, z.y0 - FRES_GEO.thruUtenfor - FRES_GEO.klaring, z.x1 + ekstra, z.y1 + FRES_GEO.thruUtenfor + FRES_GEO.klaring] as [number, number, number, number]
-        : [z.x0, z.y0 - FRES_GEO.platekant, z.x1 + FRES_GEO.klaring / 2, z.y1 + FRES_GEO.platekant] as [number, number, number, number]));
+        : utvid(foliefelt(z, plate), FRES_GEO.folieSikker)));
       P.sperretSoner = true;
     }
     let best: { s: number; v: Variant; x: number; y: number } | null = null;
@@ -441,7 +456,7 @@ function legUt(brikker: Brikke[], rekkef: number[], st: number, plate: FresPlate
     if (b.sone) {
       const z = P.soner[P.soner.length - 1];
       if (z && z.farge === b.sone) { z.x1 = Math.max(z.x1, gx[2]); z.y0 = Math.min(z.y0, gx[1]); z.y1 = Math.max(z.y1, gx[3]); }
-      else P.soner.push({ farge: b.sone, x0: z ? z.x1 + FRES_GEO.klaring / 2 : 0, x1: gx[2], y0: gx[1], y1: gx[3] });
+      else P.soner.push({ farge: b.sone, x0: gx[0], x1: gx[2], y0: gx[1], y1: gx[3] });
     }
     return true;
   };
@@ -993,7 +1008,8 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
     const [, , mx, my] = bbox(union(...alle));
     const m = FRES_GEO.platekant;
     const sonerUt = P.soner.filter((z) => z.farge !== "print");
-    const ut: PlateUtlegg = { soner: sonerUt.length ? P.soner.map((z, i, a) => ({ ...z, x1: Math.min(b.plate.lengde, i < a.length - 1 ? a[i + 1].x0 : z.x1 + m), y0: Math.max(0, z.y0 - m), y1: Math.min(b.plate.bredde, z.y1 + m) })).filter((z) => z.farge !== "print") : undefined, plasseringer: P.pl, merker: [], brukt: [Math.min(b.plate.lengde, mx + FRES_GEO.platekant), Math.min(b.plate.bredde, my + FRES_GEO.platekant)] };
+    void m;
+    const ut: PlateUtlegg = { soner: sonerUt.length ? sonerUt.map((z) => { const [x0, y0, x1, y1] = foliefelt(z, b.plate); return { farge: z.farge, x0, y0, x1, y1 }; }) : undefined, plasseringer: P.pl, merker: [], brukt: [Math.min(b.plate.lengde, mx + FRES_GEO.platekant), Math.min(b.plate.bredde, my + FRES_GEO.platekant)] };
     if (modus === "plateprint") {
       const pa = P.pl.filter((q) => q.del >= 0 && L.deler.find((d) => d.id === q.del)?.print).map((q) => q.geo);
       const r = pa.length ? regmerker(union(...pa)) : null;

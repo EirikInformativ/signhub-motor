@@ -48,7 +48,7 @@ function brytLinje(f: PDFFont, s: string, size: number, maks: number): string[] 
   return ut;
 }
 
-interface Felles { L: Awaited<ReturnType<typeof lesDeler>>; valg: (id: number) => "print" | "folie" | "ingen"; plateHex: string; overflate: string }
+interface Felles { L: Awaited<ReturnType<typeof lesDeler>>; valg: (id: number) => "print" | "folie" | "ingen"; plateHex: string; overflate: string; kodeHex: Map<string, string> }
 async function felles(b: FresBestilling, j: FresJobb): Promise<Felles> {
   const L = await lesDeler(b.pdf, b.breddeMm);
   const valg = (id: number): "print" | "folie" | "ingen" => {
@@ -65,7 +65,9 @@ async function felles(b: FresBestilling, j: FresJobb): Promise<Felles> {
   if (v.has("print")) deler.push(v.size === 1 ? `print på alle elementer (${b.foliekode ?? "3165-215"})` : `print (${b.foliekode ?? "3165-215"})`);
   if (v.has("folie")) deler.push(`innfarget folie ${koder.join(", ")}`);
   if (v.has("ingen")) deler.push(v.size === 1 ? "i platens farge" : "resten i platens farge");
-  return { L, valg, plateHex, overflate: deler.join(", ") };
+  const kodeHex = new Map<string, string>();
+  for (const [id, k] of Object.entries(b.delFolie ?? {})) { const d = L.deler.find((x) => x.id === +id); if (d && !kodeHex.has(k)) kodeHex.set(k, d.bunn ?? d.farge); }
+  return { L, valg, plateHex, overflate: deler.join(", "), kodeHex };
 }
 
 /** Logoen slik den blir: originalen, med elementene i platens farge tegnet i platefargen med tynt omriss. */
@@ -114,12 +116,24 @@ export async function byggKorrektur(b: FresBestilling, j: FresJobb): Promise<Uin
   return await doc.save();
 }
 
+/** Foliefeltet med maal og plassering, saa det kan skjæres og legges uten å gjette (Eirik 27.11.2026). */
+export function feltTekst(z: { x0: number; y0: number; x1: number; y1: number }, kode: string): string {
+  const w = Math.round(z.x1 - z.x0), h = Math.round(z.y1 - z.y0), x = Math.round(z.x0), y = Math.round(z.y0);
+  const pos = x === 0 && y === 0 ? "i hjørnet nede til venstre" : x === 0 ? `inntil venstre kant, ${y} mm fra nedre kant`
+    : y === 0 ? `inntil nedre kant, ${x} mm fra venstre kant` : `${x} mm fra venstre og ${y} mm fra nedre kant`;
+  return `${kode} ${w} x ${h} mm, ${pos}`;
+}
+
 /** Arbeidsrekkefoelgen, kort, ut fra hva jobben inneholder. */
 function arbeid(b: FresBestilling, j: FresJobb): string[] {
   const steg: string[] = [];
   const pr = j.plater.filter((p) => p.merker.length);
   const soner = j.plater.flatMap((p) => p.soner ?? []);
-  if (soner.length) steg.push(`Legg folie over platen før fresing: ${[...new Set(soner.map((z) => `${b.folieKoder?.[z.farge] ?? z.farge} fra ${Math.round(z.x0)} til ${Math.round(z.x1)} mm`))].join(", ")}.`);
+  if (soner.length) {
+    const flere = j.plater.filter((p) => p.soner?.length).length > 1;
+    for (const [i, p] of j.plater.entries()) for (const z of p.soner ?? [])
+      steg.push(`Skjær folie ${feltTekst(z, b.folieKoder?.[z.farge] ?? z.farge)}${flere ? ` (plate ${i + 1})` : ""}, og legg den på platen før fresing.`);
+  }
   if (pr.length) {
     steg.push(`Print på Colorado (${b.foliekode ?? "3165-215"}).`);
     const felt = pr.some((p) => p.felt?.length);
@@ -181,7 +195,10 @@ export async function byggProduksjonsskisse(b: FresBestilling, j: FresJobb, file
     const p = j.plater[i], oy = bunn - PB * s;
     const Y = (v: number) => oy + (PB - v) * s, X = (v: number) => x + v * s;
     page.drawRectangle({ x, y: 595 - bunn, width: PL * s, height: PB * s, color: hexRgb(F.plateHex), borderColor: INK, borderWidth: 0.8 });
-    for (const z of p.soner ?? []) page.drawRectangle({ x: X(z.x0), y: 595 - Y(z.y0), width: (z.x1 - z.x0) * s, height: (z.y1 - z.y0) * s, color: /^#/.test(z.farge) ? hexRgb(z.farge) : rgb(0.85, 0.85, 0.85), opacity: 0.25, borderColor: GREY, borderWidth: 0.4, borderDashArray: [3, 2] });
+    for (const z of p.soner ?? []) {
+      const zh = /^#/.test(z.farge) ? z.farge : F.kodeHex.get(z.farge);
+      page.drawRectangle({ x: X(z.x0), y: 595 - Y(z.y0), width: (z.x1 - z.x0) * s, height: (z.y1 - z.y0) * s, color: zh ? hexRgb(zh) : rgb(0.85, 0.85, 0.85), opacity: 0.35, borderColor: INK, borderWidth: 0.6, borderDashArray: [3, 2] });
+    }
     const ps = printSider.get(i);
     if (ps) {
       try {

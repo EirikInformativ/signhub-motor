@@ -261,6 +261,23 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
   const sk = ps ? (await PD.load(ps.data)).getPage(0).getSize() : null, ko = kor ? (await PD.load(kor.data)).getPage(0).getSize() : null;
   sjekk(!!ko && Math.abs(ko.width - 595.3) < 1 && !!sk && Math.abs(sk.width - 2526) < 1, `korrektur A4 og produksjonsskisse 3 x A4 liggende (${ko?.width.toFixed(0)}, ${sk?.width.toFixed(0)})`);
 }
+// foliefeltet: maal og plassering, ingen bit av feil farge (Eirik 27.11.2026, Informativ 500 x 20 med rød prikk i 751-027)
+{
+  const pi = new Uint8Array(readFileSync("informativ_hvit.pdf"));
+  const Lf = await lesDeler(pi, 500); const dv: Record<number, "folie" | "ingen"> = {}, df: Record<number, string> = {};
+  for (const d of Lf.deler) { if (d.farge.toUpperCase() !== "#FFFFFF") { dv[d.id] = "folie"; df[d.id] = "751-027"; } else dv[d.id] = "ingen"; }
+  const jf = await planleggFres({ ...b, pdf: pi, breddeMm: 500, antall: 20, plateFarge: "#FFFFFF", delValg: dv, delFolie: df } as any);
+  let ok = true, min = Infinity;
+  for (const p of jf.plater) for (const z of p.soner ?? []) {
+    const r = [[[[z.x0, z.y0], [z.x1, z.y0], [z.x1, z.y1], [z.x0, z.y1], [z.x0, z.y0]]]] as any;
+    for (const q of p.plasseringer) {
+      const [a0, b0, a1, b1] = bbox(q.geo);
+      if (dv[q.del] === "folie") { if (!(a0 >= z.x0 + 4.9 || z.x0 === 0) || !(a1 <= z.x1 - 4.9) || !(b0 >= z.y0 + 4.9 || z.y0 === 0) || !(b1 <= z.y1 - 4.9 || z.y1 === b.plate.bredde)) ok = false; }
+      else min = Math.min(min, avstand(q.geo, r, 50));
+    }
+  }
+  sjekk(ok && min >= FRES_GEO.folieSikker - 0.5, `foliefeltet dekker de røde med minst 5 mm, nærmeste hvite er ${min.toFixed(1)} mm unna`);
+}
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");
 }
