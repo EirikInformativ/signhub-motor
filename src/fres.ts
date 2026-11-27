@@ -14,6 +14,7 @@ import {
   rekt, roter, sirkel, snitt, stripe, union, type Pt,
 } from "./fresgeo.ts";
 import { FONT } from "./fresfont.ts";
+import { prisFres, STD_SATSER, type FresSatser } from "./frespris.ts";
 
 export const FRES_GEO = {
   platekant: 8,       // fresebane til platekant
@@ -43,6 +44,8 @@ export interface FresBestilling {
   produkt?: string;     // "Logo"
   foliekode?: string;   // "3165-215"
   fals?: boolean;       // V-spor 1 mm utenfor ytterkanten, eget lag i fresefila
+  /** satsene prisen regnes med (artefakten kan endre dem); brukes til aa velge om et element skal skjoetes */
+  satser?: Partial<FresSatser>;
   antall?: number;
   /** platens farge (hex) eller "klar". Elementer uten print i en annen farge enn platen gir
    *  printoppsett per plate (jobben har print) eller innfarget folie over platen (ingen print). */
@@ -105,6 +108,8 @@ export interface FresJobb {
   maal: { breddeMm: number; hoydeMm: number };
   /** ved flere stk: settet med k logoer kjoeres `ganger` ganger, resten som eget sett (Eirik 27.11.2026) */
   sett?: { k: number; ganger: number; rest: number; plater: number; filer: number };
+  /** elementer som er delt fordi det var billigere enn aa legge dem helt (Eirik 27.11.2026) */
+  skjot?: { del: number; stykker: number; kuttMm: number[]; sparerKr: number }[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -605,9 +610,84 @@ function ulikeFiler(j: FresJobb): number {
  * deretter faerrest ulike filer. Et sett som bruker inntil 1 plate mer, men halverer filene, vinner.
  * Resten (antall delt paa k) legges ut som eget sett. Det lages aldri flere logoer enn bestilt.
  */
+type Lest = Awaited<ReturnType<typeof lesDeler>>;
+
+/**
+ * Elementer som ikke faar plass rett paa platen, kan skjoetes (Eirik 27.11.2026). Motoren regner jobben
+ * med elementet helt (gjerne paa skraa) og delt i saa faa stykker som mulig, og deler bare naar det
+ * sparer mer enn skjotGrenseKr i innpris. Kuttet gaar paa tvers av elementets lengderetning der
+ * tverrsnittet er minst, innenfor +-15 % rundt den jevne delingen. Skjoeten koster bare maskintid.
+ */
+function delLange(L: Lest, plate: FresPlate, medPrint: boolean): { L: Lest; skjot: { del: number; stykker: number; kuttMm: number[] }[]; nyttFra: Map<number, number> } | null {
+  const G = FRES_GEO;
+  const marg = medPrint ? G.platekant + G.regSide + 2 * G.regR + G.thruUtenfor + 2 : G.platekant;
+  const Lu = plate.lengde - 2 * marg - G.klaring, Bu = plate.bredde - 2 * G.platekant - G.klaring;
+  const passerRett = (w: number, h: number) => (w <= Lu && h <= Bu) || (h <= Lu && w <= Bu);
+  const skjot: { del: number; stykker: number; kuttMm: number[] }[] = [];
+  const nyttFra = new Map<number, number>();
+  const deler: Del[] = [];
+  let nesteId = Math.max(...L.deler.map((d) => d.id)) + 1;
+  for (const d of L.deler) {
+    const [x0, y0, x1, y1] = bbox(d.geo), w = x1 - x0, h = y1 - y0;
+    if (passerRett(w, h)) { deler.push(d); continue; }
+    const langs = w >= h, lengde = langs ? w : h, tvers = langs ? h : w;
+    if (tvers > Lu) { deler.push(d); continue; }   // for bred uansett: deles ikke paa langs
+    const maks = tvers <= Bu ? Lu : Bu;            // stykket ligger med lengden langs platen, eller paa tvers
+    const n = Math.ceil(lengde / maks);
+    const start = langs ? x0 : y0;
+    const kutt: number[] = [];
+    for (let k = 1; k < n; k++) {
+      const mål = start + (lengde * k) / n, vindu = 0.15 * lengde / n;
+      let best = { p: mål, a: Infinity };
+      for (let p = mål - vindu; p <= mål + vindu; p += 2) {
+        const sl = langs ? rekt(p - 0.5, y0 - 1, p + 0.5, y1 + 1) : rekt(x0 - 1, p - 0.5, x1 + 1, p + 0.5);
+        const a = arealMp(snitt(d.geo, sl));
+        if (a < best.a - 1e-6 || (Math.abs(a - best.a) < 1e-6 && Math.abs(p - mål) < Math.abs(best.p - mål))) best = { p, a };
+      }
+      kutt.push(best.p);
+    }
+    // stykkene maa faa plass rett; ellers jevn deling
+    const grenser = [start - 1, ...kutt, start + lengde + 1];
+    if (grenser.slice(1).some((g, i) => g - grenser[i] - 2 > maks)) for (let k = 1; k < n; k++) kutt[k - 1] = start + (lengde * k) / n;
+    const g2 = [start - 1, ...kutt, start + lengde + 1];
+    const biter = g2.slice(1).map((g, i) => snitt(d.geo, langs ? rekt(g2[i], y0 - 1, g, y1 + 1) : rekt(x0 - 1, g2[i], x1 + 1, g))).filter((mp) => mp.length);
+    if (biter.length < 2) { deler.push(d); continue; }
+    biter.forEach((mp, i) => {
+      const id = i === 0 ? d.id : nesteId++;
+      deler.push({ ...d, id, geo: mp, areal: arealMp(mp), omkrets: omkretsMp(mp), objekter: mp.length, hull: mp.reduce((s2, pg) => s2 + pg.length - 1, 0) });
+      if (i > 0) nyttFra.set(id, d.id);
+    });
+    skjot.push({ del: d.id, stykker: biter.length, kuttMm: kutt.map((p) => Math.round(p - start)) });
+  }
+  if (!skjot.length) return null;
+  const grupper = L.grupper.map((g) => ({ ...g, deler: [...g.deler, ...[...nyttFra.entries()].filter(([, o]) => g.deler.includes(o)).map(([nId]) => nId)] }));
+  return { L: { ...L, deler, grupper }, skjot, nyttFra };
+}
+
 export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
-  const n = Math.max(1, b.antall ?? 1);
   const L = await lesDeler(b.pdf, b.breddeMm);
+  const medPrint = !!(b.delValg && Object.values(b.delValg).includes("print")) || !!(b.fargeValg && Object.values(b.fargeValg).includes("print"));
+  const delt = delLange(L, b.plate, medPrint);
+  if (!delt) return planleggMedDeler(b, L);
+  const satser: FresSatser = { ...STD_SATSER, ...(b.satser ?? {}) };
+  const pris = (j: FresJobb) => prisFres(j, b.plate, { antall: Math.max(1, b.antall ?? 1), fals: !!b.fals }, satser).innpris;
+  let hel: FresJobb | null = null;
+  try { hel = await planleggMedDeler(b, L); } catch { hel = null; }   // faar ikke plass helt: skjoet uansett
+  // stykkene arver valget (print, folie, foliekode) til elementet de er kuttet fra
+  const dv = b.delValg ? { ...b.delValg } : undefined, df = b.delFolie ? { ...b.delFolie } : undefined;
+  for (const [nId, o] of delt.nyttFra) { if (dv && o in dv) dv[nId] = dv[o]; if (df && o in df) df[nId] = df[o]; }
+  const L2 = await lesDeler(b.pdf, b.breddeMm);   // fersk kopi, planleggingen endrer delene
+  const d2 = delLange(L2, b.plate, medPrint)!;
+  const skjoet = await planleggMedDeler({ ...b, delValg: dv, delFolie: df }, d2.L);
+  const sparer = hel ? pris(hel) - pris(skjoet) : Infinity;
+  if (hel && sparer <= (satser.skjotGrenseKr ?? 300)) return hel;
+  const adv = [...skjoet.advarsler];
+  for (const s2 of d2.skjot) adv.push(`Et element på ${Math.round(Math.max(...[bbox(L2.deler.find((d) => d.id === s2.del)!.geo)].map(([a0, b0, a1, b1]) => Math.max(a1 - a0, b1 - b0))))} mm er skjøtt i ${s2.stykker} deler (kutt ${s2.kuttMm.join(" og ")} mm fra kanten)${hel ? `, sparer ${Math.round(sparer)} kr i innpris` : ", fordi det ikke får plass helt"}.`);
+  return { ...skjoet, advarsler: adv, skjot: d2.skjot.map((s2) => ({ ...s2, sparerKr: hel ? Math.round(sparer) : 0 })) };
+}
+
+async function planleggMedDeler(b: FresBestilling, L: Lest): Promise<FresJobb> {
+  const n = Math.max(1, b.antall ?? 1);
   if (n === 1) return planleggEtSett(b, L);
   const sett = new Map<number, FresJobb>();
   const kjor = async (k: number) => { if (!sett.has(k)) sett.set(k, await planleggEtSett({ ...b, antall: k, flereStk: true }, L)); return sett.get(k)!; };
@@ -632,7 +712,7 @@ export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
   return { ...v.J, plater, advarsler: adv, sett: { k: v.k, ganger, rest: v.r, plater: v.plater, filer: v.filer } };
 }
 
-async function planleggEtSett(b: FresBestilling & { flereStk?: boolean }, L: Awaited<ReturnType<typeof lesDeler>>): Promise<FresJobb> {
+export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean }, L: Awaited<ReturnType<typeof lesDeler>>): Promise<FresJobb> {
   const adv: string[] = [];
   if (L.levendeTekst) adv.push("Logoen har levende tekst som ikke er gjort om til kurver. Den er IKKE med i fresefilene.");
   const antall = Math.max(1, b.antall ?? 1);

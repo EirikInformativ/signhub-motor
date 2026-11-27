@@ -36,6 +36,7 @@ export interface FresSatser {
   oppstartPrintUt: number;         // 270100
   oppstartPrintInn: number;
   overhead: number;                // bare til DG
+  skjotGrenseKr?: number;          // et element skjoetes bare naar det sparer mer enn dette i innpris
 }
 
 /**
@@ -74,6 +75,7 @@ export const STD_SATSER: FresSatser = {
   oppstartPrintUt: 395,
   oppstartPrintInn: 260,
   overhead: 1.5,
+  skjotGrenseKr: 300,             // Eirik 27.11.2026: skjoet naar besparelsen er stor nok (forslag 300)
 };
 
 export interface PrisLinje { navn: string; detalj: string; mengde: string; inn: number; ut: number; type: "material" | "maskin" | "arbeid"; }

@@ -181,6 +181,16 @@ sjekk(!!ned && Math.abs(prU.tall.baner * 10 / 60 - parseFloat(ned!.mengde)) < 0.
   sjekk(stk === js.plater.length && fs2.length < js.plater.length + 1, `Innovex 4000 x 4 uten print: ${js.plater.length} plater i ${fs2.length} filer (${js.sett ? `sett på ${js.sett.k} x ${js.sett.ganger}` : "samlet"})`);
   sjekk(js.plater.reduce((s2, p) => s2 + p.plasseringer.length, 0) === 4 * js.deler.length, "aldri flere logoer enn bestilt");
 }
+// lange elementer skjoetes naar det sparer mer enn grensen (Eirik 27.11.2026): Martine Finsaas 2000 mm
+{
+  const mf = new Uint8Array(readFileSync("mf.pdf"));
+  const Lm = await lesDeler(mf, 2000); const dvm: Record<number, "print"> = {}; for (const d of Lm.deler) dvm[d.id] = "print";
+  const jm2 = await planleggFres({ ...b, pdf: mf, breddeMm: 2000, plateFarge: "#FFFFFF", delValg: dvm } as any);
+  sjekk(!!jm2.skjot?.length && jm2.skjot[0].stykker === 2 && jm2.skjot[0].sparerKr > 300 && jm2.plater.length === 1, `MARTINE skjøtt i 2, sparer ${jm2.skjot?.[0]?.sparerKr} kr, ${jm2.plater.length} plate`);
+  sjekk(jm2.plater[0].plasseringer.every((q) => q.vinkel % 90 === 0), `alle stykker ligger rett (${jm2.plater[0].plasseringer.map((q) => q.vinkel)})`);
+  const jm3 = await planleggFres({ ...b, pdf: mf, breddeMm: 2000, plateFarge: "#FFFFFF", delValg: dvm, satser: { skjotGrenseKr: 100000 } } as any);
+  sjekk(!jm3.skjot, "med høy grense blir elementet stående helt");
+}
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");
 }
