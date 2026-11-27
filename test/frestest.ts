@@ -145,6 +145,22 @@ const folH: Record<number, string> = {}; for (const x of Lh.deler) folH[x.id] = 
 const hF = await planleggFres({ ...bh, delValg: folH as any, delFolie: Object.fromEntries(rod!.deler.map((id) => [id, "751-031"])) });
 const fhF = await byggFresFiler({ ...bh, delValg: folH as any, delFolie: Object.fromEntries(rod!.deler.map((id) => [id, "751-031"])) }, hF);
 sjekk(hF.modus === "folie" && fhF.some((f) => f.navn.includes("+ folie 751-031")) && !fhF.some((f) => f.navn.includes("Print")), `Informativ prikk i folie: ingen print, fresefil med folie (${fhF.map((f) => f.navn).join(" | ")})`);
+// fals: eget lag 1 mm utenfor ytterkanten (Eirik 27.11.2026)
+const { PDFDocument: PD2, PDFName: PN2 } = await import("pdf-lib");
+const ffals = await byggFresFiler({ ...bh, delValg: {}, fals: true } as any, hI);
+const fd = await PD2.load(ffals.find((f) => f.navn.includes("Fres"))!.data);
+const ocgArr = (fd.catalog.lookup(PN2.of("OCProperties")) as any).lookup(PN2.of("OCGs")).asArray();
+const ocgNavn: string[] = ocgArr.map((r: any) => { const o: any = fd.context.lookup(r); const n = o.get(PN2.of("Name")); return n.decodeText ? n.decodeText() : String(n); });
+sjekk(ocgNavn.some((n: string) => /Fals/.test(n)), `fresefila har eget lag Fals (${ocgNavn.join(", ")})`);
+const { buffer: buf2, bbox: bb2 } = await import("../src/fresgeo.ts");
+const q0 = hI.plater[0].plasseringer[0];
+const b0 = bb2(q0.geo), b1 = bb2(buf2(q0.geo.map((pg) => [pg[0]]), 1));
+sjekk(Math.abs((b1[2] - b1[0]) - (b0[2] - b0[0]) - 2) < 0.05, `falsbanen ligger 1 mm utenfor (${((b1[2] - b1[0]) - (b0[2] - b0[0])).toFixed(2)} mm bredere)`);
+const prF = prisFres(hI, plate, { antall: 1, fals: true });
+const prU = prisFres(hI, plate, { antall: 1, fals: false });
+sjekk(prF.maskinMin > prU.maskinMin, `fals gir mer maskintid (${prU.maskinMin.toFixed(1)} til ${prF.maskinMin.toFixed(1)} min)`);
+const ned = prU.linjer.find((l) => l.navn === "Maskintid nedsenking");
+sjekk(!!ned && Math.abs(prU.tall.baner * 10 / 60 - parseFloat(ned!.mengde)) < 0.1, `nedsenking 10 s per bane (${ned?.detalj}, ${ned?.mengde})`);
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");
 }

@@ -25,6 +25,8 @@ export interface FresSatser {
   haandteringMinPerOA: number;     // per objekt og per cm/cm2
   betjeningAndel: number;          // andel av maskintiden som er arbeid
   tomgangFaktor: number;           // luftkutt, inn- og utkjoering
+  senkMm: number;                  // verktoeyet senkes saa langt per bane
+  senkMmPerS: number;              // senkehastighet (loeft er raskt og regnes ikke)
   falsMmPerS: number;
   printTrapp: [number, number][];  // [fra m2, kr/m2] utpris (110100)
   printMinM2: number;              // minstedebitering i print-kalkulatoren
@@ -60,6 +62,8 @@ export const STD_SATSER: FresSatser = {
   haandteringMinPerOA: 5,
   betjeningAndel: 0.25,
   tomgangFaktor: 1.1,
+  senkMm: 100,                    // Eirik 27.11.2026: ca. 10 cm per bane
+  senkMmPerS: 10,                 // Eirik 27.11.2026: ca. 10 mm/s
   falsMmPerS: 45,
   // print-kalkulatoren 110100 ved 1 m2 (priskontroll 16.11.2026): raa innpris 272, utpris 653
   printTrapp: [[0, 653]],
@@ -110,8 +114,12 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
   const fresMin = (t.omkretsM * 1000 * p.pass / p.mmPerS / 60) * s.tomgangFaktor;
   const falsV = p.falsMmPerS ?? s.falsMmPerS;
   const falsMin = valg.fals ? (t.utvendigM * 1000 / falsV / 60) * s.tomgangFaktor : 0;
-  const maskinMin = fresMin + falsMin;
+  const senkS = s.senkMm / s.senkMmPerS;
+  const senkBaner = t.baner + (valg.fals ? t.utvBaner : 0);
+  const senkMin = senkBaner * senkS / 60;
+  const maskinMin = fresMin + falsMin + senkMin;
   linjer.push({ navn: "Maskintid fres", detalj: `${t.omkretsM.toFixed(2)} m x ${p.pass} pass / ${p.mmPerS} mm/s`, mengde: `${r1(fresMin)} min`, inn: fresMin / 60 * s.maskinTimekost, ut: fresMin / 60 * s.maskinTimekost * (1 + s.paaslagMaskin), type: "maskin" });
+  linjer.push({ navn: "Maskintid nedsenking", detalj: `${senkBaner} baner x ${s.senkMm} mm / ${s.senkMmPerS} mm/s`, mengde: `${r1(senkMin)} min`, inn: senkMin / 60 * s.maskinTimekost, ut: senkMin / 60 * s.maskinTimekost * (1 + s.paaslagMaskin), type: "maskin" });
   if (valg.fals) linjer.push({ navn: "Maskintid fals", detalj: `${t.utvendigM.toFixed(2)} m / ${falsV} mm/s, 18 000 rpm`, mengde: `${r1(falsMin)} min`, inn: falsMin / 60 * s.maskinTimekost, ut: falsMin / 60 * s.maskinTimekost * (1 + s.paaslagMaskin), type: "maskin" });
   // arbeidstid
   // oppstartsbolken (oppstart + avslutning) har fast utpris; resten er loepende arbeid

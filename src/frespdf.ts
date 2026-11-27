@@ -298,10 +298,14 @@ async function ryddOgLagre(doc: PDFDocument): Promise<Uint8Array> {
 /* Fresefilene                                                          */
 /* ------------------------------------------------------------------ */
 
-export async function byggFresefil(j: FresJobb, plateNr: number, platenavn: string): Promise<Uint8Array> {
+export const FALS_OFFSET_MM = 1;   // Eirik 27.11.2026: falsbanen ligger 1 mm utenfor ordinaer fresebane
+
+export async function byggFresefil(j: FresJobb, plateNr: number, platenavn: string, fals = false): Promise<Uint8Array> {
   const p = j.plater[plateNr];
   const alle: MultiPoly = p.plasseringer.flatMap((q) => q.geo);
-  let [x0, y0, x1, y1] = bbox(alle);
+  // fals: ytterkanten av hver plassering forskjoevet 1 mm utover (hull faar ikke fals)
+  const falsGeo: MultiPoly = fals ? p.plasseringer.flatMap((q) => buffer(q.geo.map((pg) => [pg[0]]), FALS_OFFSET_MM).map((pg) => [pg[0]])) : [];
+  let [x0, y0, x1, y1] = bbox(falsGeo.length ? [...alle, ...falsGeo] : alle);
   for (const [x, y] of p.merker) { x0 = Math.min(x0, x - 3); y0 = Math.min(y0, y - 3); x1 = Math.max(x1, x + 3); y1 = Math.max(y1, y + 3); }
   const h = 0.25 / PT;
   x0 -= h; y0 -= h; x1 += h; y1 += h;
@@ -313,6 +317,7 @@ export async function byggFresefil(j: FresJobb, plateNr: number, platenavn: stri
   lag.push(["Fres utvendig", strek + ringOps(alle, true) + "S\n"]);
   const hull = ringOps(alle, false, true);
   if (hull) lag.push(["Fres innvendig", strek + hull + "S\n"]);
+  if (falsGeo.length) lag.push(["Fals", strek + ringOps(falsGeo, true) + "S\n"]);
   const refs = lag.map(([n]) => ocg(doc, n));
   let s = "";
   lag.forEach(([, ops], i) => { s += `/OC /L${i} BDC\nq ${f(PT)} 0 0 ${f(PT)} ${f(-x0 * PT)} ${f(-y0 * PT)} cm\n${ops}Q\nEMC\n`; });
@@ -349,8 +354,9 @@ export async function byggFresFiler(b: FresBestilling, j: FresJobb): Promise<Fre
     const p = j.plater[g[0]];
     const koder = [...new Set((p.soner ?? []).map((z) => b.folieKoder?.[z.farge] ?? (z.farge.toUpperCase() === "#FFFFFF" ? (b.folieKodeSarg ?? "751-010") : z.farge)))];
     const folieTekst = koder.length ? ` + folie ${koder.join(" og ")}` : "";
-    filer.push({ navn: `${navn} Fres ${plate}${folieTekst}${del} ${g.length} stk 100%.pdf`, data: await byggFresefil(j, g[0], b.plate.navn),
+    filer.push({ navn: `${navn} Fres ${plate}${folieTekst}${del} ${g.length} stk 100%.pdf`, data: await byggFresefil(j, g[0], b.plate.navn, !!b.fals),
       beskrivelse: `${p.plasseringer.length} elementer, ${p.brukt[0].toFixed(0)} x ${p.brukt[1].toFixed(0)} mm av platen` +
+        (b.fals ? `. Fals 1 mm utenfor ytterkanten (eget lag)` : "") +
         (p.soner?.length ? `. Folie før fresing: ${p.soner.map((z) => `${b.folieKoder?.[z.farge] ?? z.farge} fra ${z.x0.toFixed(0)} til ${z.x1.toFixed(0)} mm`).join(", ")}` : "") });
   }
   return filer;

@@ -42,6 +42,7 @@ export interface FresBestilling {
   ordrenr: string;
   produkt?: string;     // "Logo"
   foliekode?: string;   // "3165-215"
+  fals?: boolean;       // V-spor 1 mm utenfor ytterkanten, eget lag i fresefila
   antall?: number;
   /** platens farge (hex) eller "klar". Elementer uten print i en annen farge enn platen gir
    *  printoppsett per plate (jobben har print) eller innfarget folie over platen (ingen print). */
@@ -708,6 +709,9 @@ export function fresTall(j: FresJobb, antall: number) {
   const omkrets = deler.reduce((s, d) => s + d.omkrets, 0) * antall;
   const areal = deler.reduce((s, d) => s + d.areal, 0) * antall;
   const objekter = deler.length * antall;
+  // hver bane (ytterkant og hull) er én nedsenking av verktøyet
+  const baner = deler.reduce((s2, d) => s2 + d.geo.reduce((a2, pg) => a2 + pg.length, 0), 0) * antall;
+  const utvBaner = deler.reduce((s2, d) => s2 + d.geo.length, 0) * antall;
   const printAreal = j.modus === "plateprint"
     ? j.plater.reduce((s2, p) => s2 + (p.thru ? (p.thru[2] - p.thru[0]) * (p.thru[3] - p.thru[1]) : 0), 0)
     : j.thru ? (j.thru[2] - j.thru[0]) * (j.thru[3] - j.thru[1]) * antall : 0;
@@ -719,6 +723,7 @@ export function fresTall(j: FresJobb, antall: number) {
   return {
     omkretsM: omkrets / 1000, utvendigM: utv / 1000, innvendigM: (omkrets - utv) / 1000,
     arealM2: areal / 1e6, objekter, oa: omkrets / 10 / (areal / 100),
+    baner, utvBaner,
     printM2: printAreal / 1e6, folieM2: folieAreal / 1e6, folieM2PerFarge: folie, feltM2: feltAreal / 1e6,
     plater: j.plater.map((p) => ({ lengde: p.brukt[0], hoyde: p.brukt[1], elementer: p.plasseringer.length })),
   };
