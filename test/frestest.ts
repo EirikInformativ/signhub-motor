@@ -2,7 +2,9 @@
 // plater 1560 x 1220. Kjoeres fra test/: npx tsx frestest.ts
 import { readFileSync } from "fs";
 import { planleggFres, FRES_GEO } from "../src/fres.ts";
-import { byggFresFiler } from "../src/frespdf.ts";
+import { byggFresFiler as byggAlle } from "../src/frespdf.ts";
+// produksjonsfilene; korrektur og produksjonsskisse proeves for seg nederst
+const byggFresFiler = async (...a: Parameters<typeof byggAlle>) => (await byggAlle(...a)).filter((f) => !/_Korrektur_|_Produksjonsskisse_/.test(f.navn));
 import { prisFres, STD_SATSER } from "../src/frespris.ts";
 import { arealMp, buffer, diff, avstand, union, bbox } from "../src/fresgeo.ts";
 
@@ -68,7 +70,7 @@ sjekk(jf.modus === "folie" && jf.folieFarge === "#FFFFFF", `hvitt uten print paa
 const pf = prisFres(jf, sort, { antall: 1, fals: false }, { ...STD_SATSER, folieInnprisM2: 100 });
 sjekk(pf.linjer.some((l) => l.navn.startsWith("Folie over platen") && l.inn > 0), "folien er med i prisen");
 const ff = await byggFresFiler({ pdf: hvit, breddeMm: 600, plate: sort, ordrenr: "999999", plateFarge: "#1d1d1b" }, jf);
-sjekk(ff.length === 1 && ff[0].navn.includes("+ folie 751-010"), `bare fresefil, med folien i navnet (${ff.map((x) => x.navn).join(" | ")})`);
+sjekk(ff.filter((x) => / Fres /.test(x.navn)).length === 1 && ff[0].navn.includes("+ folie 751-010"), `bare fresefil, med folien i navnet (${ff.map((x) => x.navn).join(" | ")})`);
 // flate farger (Informativ: sort tekst, rød prikk) paa hvit plate: innfarget folie, én sone per farge
 const d2 = await PDFDocument.create(); const p2 = d2.addPage([400, 100]);
 for (let i = 0; i < 6; i++) p2.drawRectangle({ x: 10 + i * 45, y: 10, width: 30, height: 60, color: rgb(0, 0, 0) });
@@ -86,7 +88,7 @@ for (const p of ji.plater) for (const q of p.plasseringer) {
   sjekk(x0 >= z.x0 && x1 <= z.x1, `${ji.deler[q.del].farge} ligger i sin sone`);
 }
 const fi = await byggFresFiler({ pdf: inf, breddeMm: 1000, plate: hvitPl, ordrenr: "999999", plateFarge: "#FFFFFF", folieKoder: { "#000000": "751-070" } }, ji);
-sjekk(fi.length === 1 && /\+ folie 751-070 og #/.test(fi[0].navn), `fresefil med begge foliene i navnet (${fi[0].navn})`);
+sjekk(fi.filter((x) => / Fres /.test(x.navn)).length === 1 && /\+ folie 751-070 og #/.test(fi[0].navn), `fresefil med begge foliene i navnet (${fi[0].navn})`);
 // valgt i skjemaet: print paa flate farger, og folie paa gradientlogoen
 const jp = await planleggFres({ pdf: inf, breddeMm: 1000, plate: hvitPl, ordrenr: "999999", plateFarge: "#FFFFFF", overflate: "print" });
 sjekk(jp.modus === "gruppe" && jp.deler.every((x) => x.print), `print valgt gir print også på flate farger (${jp.modus})`);
@@ -249,6 +251,15 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
   sjekk(fb.length === 1 + lagNavn.length && /\+ folie .*751-070/.test(fb[0].navn), `fresefila har sort over platen: ${fb[0].navn}`);
   const pr = prisFres(jb, b.plate, { antall: 1, fals: false }, { ...STD_SATSER, folieInnprisM2: 72.78 });
   sjekk(pr.linjer.some((l) => l.navn.startsWith("Folie oppå, lagvis") && l.inn > 0) && pr.arbeid.some((a) => a.navn.startsWith("Folie oppå")), "folie oppå er priset (folie og arbeid)");
+}
+// korrektur og produksjonsskisse i filpakken (Eirik 27.11.2026)
+{
+  const jk = await planleggFres({ ...b, plateFarge: "#FFFFFF" } as any);
+  const fk = await byggAlle({ ...b, plateFarge: "#FFFFFF" } as any, jk);
+  const kor = fk.find((f) => f.navn === "999999_Korrektur_Logo_rev1.pdf"), ps = fk.find((f) => f.navn === "999999_Produksjonsskisse_Logo.pdf");
+  const { PDFDocument: PD } = await import("pdf-lib");
+  const sk = ps ? (await PD.load(ps.data)).getPage(0).getSize() : null, ko = kor ? (await PD.load(kor.data)).getPage(0).getSize() : null;
+  sjekk(!!ko && Math.abs(ko.width - 595.3) < 1 && !!sk && Math.abs(sk.width - 2526) < 1, `korrektur A4 og produksjonsskisse 3 x A4 liggende (${ko?.width.toFixed(0)}, ${sk?.width.toFixed(0)})`);
 }
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");

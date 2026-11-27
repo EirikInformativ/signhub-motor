@@ -13,6 +13,7 @@ import {
   PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFString, decodePDFRawStream,
 } from "pdf-lib";
 import { separasjon } from "./skjaereform.ts";
+import { byggKorrektur, byggProduksjonsskisse } from "./fresskisse.ts";
 import { FRES_GEO, plateSignatur, type FresBestilling, type FresJobb } from "./fres.ts";
 import { bbox, buffer, type Pt } from "./fresgeo.ts";
 import type { MultiPoly } from "./pdfbaner.ts";
@@ -341,13 +342,15 @@ export async function byggFresFiler(b: FresBestilling, j: FresJobb): Promise<Fre
   // like plater slaas sammen, ogsaa printfilene (settet kjoeres flere ganger)
   const sign = j.plater.map(plateSignatur);
   const printGr: number[][] = [];
+  const printSider = new Map<number, Uint8Array>();
   j.plater.forEach((p, i) => { if (!p.merker.length) return; const g = printGr.find((g2) => sign[g2[0]] === sign[i]); if (g) g.push(i); else printGr.push([i]); });
   for (const [n, g] of printGr.entries()) {
     const i = g[0], p = j.plater[i];
     const prosess = p.felt?.length ? "Print+kiss+thru" : "Print+thru";
     const del = printGr.length > 1 ? ` del ${n + 1} av ${printGr.length}` : "";
     const [tx0, ty0, tx1, ty1] = j.modus === "plateprint" ? p.thru! : j.thru!;
-    filer.push({ navn: `${navn} ${prosess} ${folie}${del} ${g.length} stk 100%.pdf`, data: await byggPrintfil(b, j, i),
+    const pdata = await byggPrintfil(b, j, i); printSider.set(i, pdata);
+    filer.push({ navn: `${navn} ${prosess} ${folie}${del} ${g.length} stk 100%.pdf`, data: pdata,
       beskrivelse: `Print ${(tx1 - tx0).toFixed(0)} x ${(ty1 - ty0).toFixed(0)} mm` });
   }
   const grupper: number[][] = [];
@@ -365,5 +368,11 @@ export async function byggFresFiler(b: FresBestilling, j: FresJobb): Promise<Fre
         (p.soner?.length ? `. Folie før fresing: ${p.soner.map((z) => `${b.folieKoder?.[z.farge] ?? z.farge} fra ${z.x0.toFixed(0)} til ${z.x1.toFixed(0)} mm`).join(", ")}` : "") });
   }
   for (const f of j.lag?.filer ?? []) filer.push({ navn: f.navn, data: f.data, beskrivelse: "Folie oppå, lagvis: skjæres i utskåret folie-motoren og legges på etter fresingen" } as any);
+  // korrektur og produksjonsskisse er en del av filpakken (Eirik 27.11.2026); feiler de, kommer resten likevel
+  const obj = filnavnDel(b.produkt ?? "Logo").replace(/ /g, "");
+  try { filer.push({ navn: `${b.ordrenr}_Produksjonsskisse_${obj}.pdf`, data: await byggProduksjonsskisse(b, j, filer, printSider), beskrivelse: "Produksjonsskisse: platene, mål og arbeidsrekkefølge" }); }
+  catch (e) { console.error("produksjonsskisse:", e); }
+  try { filer.push({ navn: `${b.ordrenr}_Korrektur_${obj}_rev1.pdf`, data: await byggKorrektur(b, j), beskrivelse: "Korrektur til kunden, logoen i målestokk" }); }
+  catch (e) { console.error("korrektur:", e); }
   return filer;
 }
