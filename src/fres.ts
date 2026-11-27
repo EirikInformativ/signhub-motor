@@ -840,7 +840,7 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
     const t0 = Date.now();
     const pl = legUt(brikker, r, st, b.plate, pv);
     if ((globalThis as any).process?.env?.FRES_TID) console.log("legUt", r.length, st, pv, Date.now() - t0, "ms", pl.length);
-    const siste = union(...pl[pl.length - 1].pl.map((p) => p.geo)), [, , sx, sy] = bbox(siste);
+    const [, , sx, sy] = bbox(pl[pl.length - 1].pl.flatMap((p) => p.geo));   // bare rammen trengs
     const s: [number, number] = [pl.length, sx * sy];
     if (!best || s[0] < best.s[0] || (s[0] === best.s[0] && s[1] < best.s[1])) best = { s, pl };
   }

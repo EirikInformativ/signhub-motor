@@ -58,21 +58,52 @@ export function inniMp(p: Pt, mp: MultiPoly): boolean {
 function rens(mp: any): MultiPoly {
   return (mp as MultiPoly).filter((p) => p.length && p[0].length > 2);
 }
+/**
+ * polygon-clipping kan miste tellingen paa hakkete geometri («Unable to find segment ... in SweepLine
+ * tree»). Ingen biblioteksfeil skal naa brukeren: faar den ikke til, gjoeres samme operasjon med
+ * clipper-lib (heltall, robust), med ytterkant og hull orientert slik at NonZero gir riktig svar.
+ */
+function tilStier(mp: MultiPoly): any[] {
+  const ut: any[] = [];
+  for (const poly of mp) poly.forEach((r, i) => {
+    const p = r.slice(0, r.length > 1 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1] ? -1 : undefined)
+      .map(([x, y]) => ({ X: Math.round(x * S), Y: Math.round(y * S) }));
+    if (p.length < 3) return;
+    if (ClipperLib.Clipper.Orientation(p) !== (i === 0)) p.reverse();
+    ut.push(p);
+  });
+  return ut;
+}
+export function clipperOp(type: number, subj: MultiPoly[], clip: MultiPoly[]): MultiPoly {
+  const c = new ClipperLib.Clipper();
+  for (const m of subj) c.AddPaths(tilStier(m), ClipperLib.PolyType.ptSubject, true);
+  for (const m of clip) c.AddPaths(tilStier(m), ClipperLib.PolyType.ptClip, true);
+  const sol = new ClipperLib.Paths();
+  c.Execute(type, sol, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero);
+  return fraStier(sol);
+}
+export const CLIP = { union: ClipperLib.ClipType.ctUnion, diff: ClipperLib.ClipType.ctDifference, snitt: ClipperLib.ClipType.ctIntersection };
+function sikker(pcKall: () => any, type: number, subj: MultiPoly[], clip: MultiPoly[]): MultiPoly {
+  try { return rens(pcKall()); }
+  catch (e) {
+    if ((globalThis as any).console) console.warn("fresgeo: polygon-clipping feilet, bruker clipper-lib:", String((e as any)?.message ?? e).slice(0, 120));
+    return clipperOp(type, subj, clip);
+  }
+}
 export function union(...mps: MultiPoly[]): MultiPoly {
   const ikkeTom = mps.filter((m) => m && m.length);
   if (!ikkeTom.length) return [];
-  if (ikkeTom.length === 1) return pc.union(ikkeTom[0] as any);
-  return rens(pc.union(...(ikkeTom as any)));
+  return sikker(() => ikkeTom.length === 1 ? pc.union(ikkeTom[0] as any) : pc.union(...(ikkeTom as any)), ClipperLib.ClipType.ctUnion, ikkeTom, []);
 }
 export function diff(a: MultiPoly, ...b: MultiPoly[]): MultiPoly {
   const bb = b.filter((m) => m && m.length);
   if (!a.length) return [];
   if (!bb.length) return a;
-  return rens(pc.difference(a as any, ...(bb as any)));
+  return sikker(() => pc.difference(a as any, ...(bb as any)), ClipperLib.ClipType.ctDifference, [a], bb);
 }
 export function snitt(a: MultiPoly, b: MultiPoly): MultiPoly {
   if (!a.length || !b.length) return [];
-  return rens(pc.intersection(a as any, b as any));
+  return sikker(() => pc.intersection(a as any, b as any), ClipperLib.ClipType.ctIntersection, [a], [b]);
 }
 
 /** Clipper-stier til MultiPoly med hull nestet etter retning. */

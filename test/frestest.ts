@@ -205,6 +205,18 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
   sjekk(!!p2.kapp && p2.kapp.x >= maxX + FRES_GEO.klaring - 0.01 && b.plate.lengde - p2.kapp.x > 400, `kapp på siste plate ved ${p2.kapp?.x.toFixed(0)} mm, rest ${(b.plate.lengde - (p2.kapp?.x ?? 0)).toFixed(0)} mm`);
   sjekk(!jk2.plater[0].kapp || b.plate.lengde - jk2.plater[0].kapp.x > 400, "ingen kapp når resten er 400 mm eller mindre");
 }
+// ingen biblioteksfeil (Eirik 27.11.2026: «Unable to find segment ... in SweepLine tree» paa Innovex 1500 x 20, alt print, PVC sort 19)
+{
+  const { clipperOp, CLIP, diff: df2, union: un2, snitt: sn2, rekt: rk2, sirkel: si2, arealMp: am2 } = await import("../src/fresgeo.ts");
+  const h2 = df2(rk2(0, 0, 20, 20), rk2(5, 5, 15, 15)), c2 = si2(10, 10, 7);
+  sjekk([[un2(h2, c2), clipperOp(CLIP.union, [h2, c2], [])], [df2(h2, c2), clipperOp(CLIP.diff, [h2], [c2])], [sn2(h2, c2), clipperOp(CLIP.snitt, [h2], [c2])]].every(([x, y]) => Math.abs(am2(x) - am2(y)) < 0.01), "reserven i clipper-lib gir samme areal som polygon-clipping");
+  const pls = { ...plate, kode: "850900", navn: "PVC sort 19mm" };
+  const Ls = await lesDeler(b.pdf, 1500); const dvs: Record<number, "print"> = {}; for (const d of Ls.deler) dvs[d.id] = "print";
+  let ok = true, melding = "";
+  try { const js = await planleggFres({ ...b, breddeMm: 1500, plate: pls, antall: 20, plateFarge: "#1d1d1b", delValg: dvs } as any); await byggFresFiler({ ...b, breddeMm: 1500, plate: pls, antall: 20, plateFarge: "#1d1d1b", delValg: dvs } as any, js); }
+  catch (e: any) { ok = false; melding = String(e.message).slice(0, 80); }
+  sjekk(ok, `Innovex 1500 x 20, alt print, PVC sort 19: filer uten feil ${melding}`);
+}
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");
 }
