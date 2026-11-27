@@ -91,7 +91,20 @@ sjekk(fi.length === 1 && /\+ folie 751-070 og #/.test(fi[0].navn), `fresefil med
 const jp = await planleggFres({ pdf: inf, breddeMm: 1000, plate: hvitPl, ordrenr: "999999", plateFarge: "#FFFFFF", overflate: "print" });
 sjekk(jp.modus === "gruppe" && jp.deler.every((x) => x.print), `print valgt gir print også på flate farger (${jp.modus})`);
 const jg = await planleggFres({ ...b, plateFarge: "#FFFFFF", overflate: "folie" });
-sjekk(jg.modus === "folie" && jg.deler.every((x) => !x.print) && jg.advarsler.some((a) => a.includes("gradienter")), `folie valgt på gradientlogo gir folie med advarsel (${jg.modus})`);
+sjekk(jg.advarsler.some((a) => a.includes("flere farger")) && jg.deler.filter((x) => x.print).length === 1, `folie valgt på ikonet med flere farger: ikonet printes likevel, med melding (${jg.modus})`);
+// sort printes, rødt skjæres (Eirik 27.11.2026)
+const jm = await planleggFres({ pdf: inf, breddeMm: 1000, plate: hvitPl, ordrenr: "999999", plateFarge: "#FFFFFF", fargeValg: { "#000000": "print", "#E3002B": "folie" }, folieKoder: { "#E3002B": "751-031" } });
+sjekk(jm.deler.filter((x) => x.farge === "#000000").every((x) => x.print) && jm.deler.filter((x) => x.farge === "#E3002B").every((x) => !x.print), "sort print, rødt ikke print");
+const rs = jm.plater.flatMap((p) => p.soner ?? []);
+sjekk(rs.length === 1 && rs[0].farge === "#E3002B", `én foliesone for rødt (${rs.map((z) => z.farge)})`);
+for (const pp of jm.plater) {
+  const gq = pp.plasseringer.find((q) => q.del < 0);
+  if (!gq || !pp.soner?.length) continue;
+  const mx = Math.max(...pp.merker.map((m) => m[0]));
+  sjekk(pp.soner.every((z) => z.x0 >= mx + FRES_GEO.regR), `foliesonen ligger etter printflaten (${pp.soner.map((z) => z.x0.toFixed(0))} etter ${mx.toFixed(0)})`);
+}
+const fm = await byggFresFiler({ pdf: inf, breddeMm: 1000, plate: hvitPl, ordrenr: "999999", plateFarge: "#FFFFFF", fargeValg: { "#000000": "print", "#E3002B": "folie" }, folieKoder: { "#E3002B": "751-031" } }, jm);
+sjekk(fm.some((f) => f.navn.includes("Print")) && fm.some((f) => f.navn.includes("+ folie 751-031")), `printfil og fresefil med rød folie (${fm.map((f) => f.navn).join(" | ")})`);
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");
 }
