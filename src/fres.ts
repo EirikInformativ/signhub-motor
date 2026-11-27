@@ -8,6 +8,7 @@
  * Alt er mm med y oppover, platen ligger med lengden (1560) langs x.
  */
 import { hentGeometriPerFarge, hentMalt, type MultiPoly, type Poly } from "./pdfbaner.ts";
+import { kjorJobb, analyserFil } from "./motor.ts";
 import { PDFDict, PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
 import {
   avstand, arealMp, bbox, buffer, diff, flytt, forenkle, inniMp, omkretsMp, rastrer,
@@ -62,8 +63,11 @@ export interface FresBestilling {
   fargeValg?: Record<string, "print" | "folie" | "ingen">;
   /** valg per element (Del.id): går foran alt annet. Ingen valg = platens farge. */
   delValg?: Record<number, "print" | "folie" | "ingen">;
-  /** foliekode per element ved innfarget folie */
+  /** foliekode per element ved innfarget folie (fargen som ligger over platen) */
   delFolie?: Record<number, string>;
+  /** element med flere farger og innfarget folie: foliekode per farge (hex) som skjæres lagvis oppå,
+   *  med utskåret folie-motoren (Eirik 27.11.2026, Byggoppdrag) */
+  delLagFolie?: Record<number, Record<string, string>>;
   /** rekkefolger aa proeve i utlegget (flere gir tettere, tar lengre tid) */
   forsok?: number;
 }
@@ -78,6 +82,11 @@ export interface Del {
   farget: boolean;
   /** flere farger i samme element: kan ikke skjæres i én folie */
   flerfarget: boolean;
+  /** fargen som danner ytterkanten (dekker hele delen med hullene fylt), ellers den som dekker mest.
+   *  Ved innfarget folie ligger den over platen; fargene oppå skjæres lagvis (Eirik 27.11.2026) */
+  bunn?: string;
+  /** fargene i delen med andel, stoerst foerst */
+  farger?: { hex: string; andel: number }[];
   areal: number; omkrets: number; objekter: number; hull: number;
   /** skjoett stykke: id-en til elementet det er kuttet fra */
   opphav?: number;
@@ -114,6 +123,8 @@ export interface FresJobb {
   maal: { breddeMm: number; hoydeMm: number };
   /** ved flere stk: settet med k logoer kjoeres `ganger` ganger, resten som eget sett (Eirik 27.11.2026) */
   sett?: { k: number; ganger: number; rest: number; plater: number; filer: number };
+  /** fargene oppå elementer med flere farger og innfarget folie: skåret i utskåret folie-motoren, lagt paa etter fresingen */
+  lag?: { ark: { kode: string; breddeMm: number; lengdeMm: number }[]; stk: number; farger: number; filer: { navn: string; data: Uint8Array }[] };
   /** elementer som er delt fordi det var billigere enn aa legge dem helt (Eirik 27.11.2026) */
   skjot?: { del: number; stykker: number; kuttMm: number[]; sparerKr: number }[];
 }
@@ -197,16 +208,22 @@ async function lesDelerFersk(pdf: Uint8Array, breddeMm: number) {
     const mp: MultiPoly = [poly];
     const a = arealMp(mp);
     const f = farget.length ? arealMp(snitt(mp, farget)) : 0;
-    let farge = "#FFFFFF", maks = 0, antFarger = 0;
+    let farge = "#FFFFFF", maks = 0, antFarger = 0, bunn = "";
+    const fa: { hex: string; andel: number }[] = [];
     for (const l of lag) {
-      const a2 = arealMp(snitt(mp, l.flate));
-      if (a2 > 0.02 * a) antFarger++;
-      if (a2 > maks) { maks = a2; farge = l.hvit ? "#FFFFFF" : l.hex; }
+      const s2 = snitt(mp, l.flate), a2 = arealMp(s2);
+      const hx = l.hvit ? "#FFFFFF" : l.hex;
+      if (a2 > 0.02 * a) { antFarger++; fa.push({ hex: hx, andel: a2 / a });
+        // ytterkanten: fargen som med hullene fylt dekker hele delen (som RAMME_FYLL i folie-motoren)
+        if (!bunn && arealMp(s2.map((p) => [p[0]])) >= 0.995 * a) bunn = hx; }
+      if (a2 > maks) { maks = a2; farge = hx; }
     }
+    fa.sort((x, y) => y.andel - x.andel);
     // print bare der folie ikke holder: gradienter, eller flere farger i samme element (Eirik 27.11.2026)
     const trengerPrint = f > 0.01 * a && (gradient || antFarger > 1);
     deler.push({
       id: i, navn: `D${i + 1}`, geo: forenkle(mp, 0.03), print: trengerPrint, farge, farget: f > 0.01 * a, flerfarget: antFarger > 1,
+      bunn: bunn || farge, farger: fa,
       areal: a, omkrets: omkretsMp(mp), objekter: 1, hull: poly.length - 1,
     });
   });
@@ -216,9 +233,10 @@ async function lesDelerFersk(pdf: Uint8Array, breddeMm: number) {
 export interface Gruppe { id: number; navn: string; deler: number[]; bbox: [number, number, number, number] }
 /** Elementene slik prosjektlederen ser dem: én gruppe per farge i logofila. */
 export function grupper(deler: Del[]): Gruppe[] {
-  // ett element per farge i logofila, uansett hvor delene ligger (Eirik 27.11.2026)
+  // ett element per farge i logofila, uansett hvor delene ligger (Eirik 27.11.2026).
+  // En del med flere farger er sitt eget element (Byggoppdrag: B-ruta skal ikke ligge sammen med de grå bokstavene).
   const m = new Map<string, Del[]>();
-  for (const d of deler) { if (!m.has(d.farge)) m.set(d.farge, []); m.get(d.farge)!.push(d); }
+  for (const d of deler) { const nk = d.flerfarget ? `#del${d.id}` : d.farge; if (!m.has(nk)) m.set(nk, []); m.get(nk)!.push(d); }
   const ut = [...m.entries()].map(([farge, ds]) => {
     const b2 = ds.map((d) => bbox(d.geo));
     return { id: 0, navn: farge, deler: ds.map((d) => d.id),
@@ -718,6 +736,80 @@ function delLange(L: Lest, plate: FresPlate, medPrint: boolean): { L: Lest; skjo
 }
 
 export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
+  const j = await planleggFresUtenLag(b);
+  const lag = await lagvis(b, j);
+  if (!lag) return j;
+  const adv = [...j.advarsler, ...lag.advarsler];
+  return { ...j, advarsler: adv, lag: lag.lag };
+}
+
+/**
+ * Element med flere farger og innfarget folie (Eirik 27.11.2026, Byggoppdrag): som i utskåret folie-motoren.
+ * Fargen som danner ytterkanten ligger over platen og freses med den. Fargene oppå skjæres lagvis i
+ * utskåret folie-motoren (kjorJobb) og legges paa etter fresingen: ytterkantfargen settes til «negativt»,
+ * saa den faller bort der, og det nederste av de andre lagene fylles under det som ligger oppå.
+ */
+async function lagvis(b: FresBestilling, j: FresJobb): Promise<{ lag: NonNullable<FresJobb["lag"]>; advarsler: string[] } | null> {
+  if (!b.delLagFolie || !b.delValg) return null;
+  const L = await lesDeler(b.pdf, b.breddeMm);
+  if (L.gradient) return null;   // gradienter kan ikke skjæres i folie, lagvis eller ikke
+  const navnAv = new Map<number, string>(); for (const g of grupper(L.deler)) for (const id of g.deler) navnAv.set(id, g.navn);
+  const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const naer = (a: string, c: string) => { const x = rgb(a), y = rgb(c); return Math.max(...x.map((v, i) => Math.abs(v - y[i]))); };
+  const linjer: any[] = [], adv: string[] = [];
+  let stk = 0;
+  const farger = new Set<string>();
+  for (const d of j.deler) {
+    const orig = d.opphav ?? d.id;
+    if ((b.delValg[d.id] ?? b.delValg[orig]) !== "folie") continue;
+    const kart = b.delLagFolie[orig], od = L.deler.find((x) => x.id === orig);
+    if (!kart || !od?.flerfarget || !od.farger) continue;
+    const n = j.plater.reduce((a, p) => a + p.plasseringer.filter((q) => q.del === d.id).length, 0);
+    if (!n) continue;
+    const pdf = await lagPdf(d.geo, L.lag);
+    const an = await analyserFil(pdf);
+    const folier = an.farger.map((f) => {
+      const hx = od.farger!.reduce((a, c) => naer(c.hex, f.hex) < naer(a.hex, f.hex) ? c : a).hex;
+      if (naer(hx, od.bunn ?? od.farge) < 8) return "negativt" as const;
+      const kode = kart[hx];
+      if (!kode) { adv.push(`${navnAv.get(orig) ?? "Et element"}: fargen ${hx} mangler foliekode og slås sammen med en annen farge.`); return null; }
+      farger.add(hx);
+      return { kode, hex: hx, breddeMm: 1260 };
+    });
+    const [x0, , x1] = bbox(d.geo);
+    linjer.push({ navn: `${navnAv.get(orig) ?? d.navn}${d.opphav !== undefined ? ` del ${d.id}` : ""}`, pdf, breddeMm: x1 - x0, antall: n, folier, lagvis: true });
+    stk += n;
+  }
+  if (!linjer.length) return null;
+  const r = await kjorJobb({ jobb: `${b.ordrenr} ${b.produkt ?? "Logo"}`, linjer });
+  // bare det et menneske maa gjoere noe med (Eirik 27.11.2026)
+  for (const a of r.advarsler) if (!/Kundeskisse|lerret|disclaimer|dreid|ytterkanten og er lagt i bunn/i.test(a)) adv.push(a);
+  return {
+    lag: { ark: r.ark.map((k: any) => ({ kode: k.foliekode, breddeMm: k.breddeMm, lengdeMm: k.lengdeMm })), stk, farger: farger.size,
+      filer: r.filer.filter((f: any) => f.slag === "produksjon").map((f: any) => ({ navn: f.navn, data: f.bytes })) },
+    advarsler: adv,
+  };
+}
+
+/** Elementet som egen PDF, fargene malt nedenfra og opp (som i logoen), i mm-maal. */
+async function lagPdf(geo: MultiPoly, lag: { hex: string; hvit: boolean; flate: MultiPoly }[]): Promise<Uint8Array> {
+  const [x0, y0, x1, y1] = bbox(geo), k = 72 / 25.4;
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([(x1 - x0) * k, (y1 - y0) * k]);
+  let s = "";
+  for (const l of [...lag].reverse()) {
+    const del = snitt(geo, l.flate);
+    if (!del.length) continue;
+    const [r, g, bl] = [1, 3, 5].map((i) => (parseInt((l.hvit ? "#FFFFFF" : l.hex).slice(i, i + 2), 16) / 255).toFixed(4));
+    s += `${r} ${g} ${bl} rg\n`;
+    for (const p of del) for (const ring of p) ring.forEach(([x, y], i) => { s += `${((x - x0) * k).toFixed(3)} ${((y - y0) * k).toFixed(3)} ${i ? "l" : "m"}\n`; });
+    s += "f*\n";
+  }
+  page.node.set(PDFName.of("Contents"), doc.context.register(doc.context.flateStream(s)));
+  return await doc.save();
+}
+
+async function planleggFresUtenLag(b: FresBestilling): Promise<FresJobb> {
   const L = await lesDeler(b.pdf, b.breddeMm);
   const medPrint = !!(b.delValg && Object.values(b.delValg).includes("print")) || !!(b.fargeValg && Object.values(b.fargeValg).includes("print"));
   const delt = delLange(L, b.plate, medPrint);

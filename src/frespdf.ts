@@ -364,5 +364,6 @@ export async function byggFresFiler(b: FresBestilling, j: FresJobb): Promise<Fre
         (p.kapp ? `. Kapp på tvers ved ${p.kapp.x.toFixed(0)} mm, rest ${(b.plate.lengde - p.kapp.x).toFixed(0)} mm` : "") +
         (p.soner?.length ? `. Folie før fresing: ${p.soner.map((z) => `${b.folieKoder?.[z.farge] ?? z.farge} fra ${z.x0.toFixed(0)} til ${z.x1.toFixed(0)} mm`).join(", ")}` : "") });
   }
+  for (const f of j.lag?.filer ?? []) filer.push({ navn: f.navn, data: f.data, beskrivelse: "Folie oppå, lagvis: skjæres i utskåret folie-motoren og legges på etter fresingen" } as any);
   return filer;
 }

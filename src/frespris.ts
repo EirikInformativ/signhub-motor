@@ -37,6 +37,8 @@ export interface FresSatser {
   oppstartPrintInn: number;
   overhead: number;                // bare til DG
   skjotGrenseKr?: number;          // et element skjoetes bare naar det sparer mer enn dette i innpris
+  lagOppstartMin?: number;         // lagvis folie oppå: per fil (skjæring, oppsett)
+  lagMinPerStk?: number;           // lagvis folie oppå: luking og legging per element og farge
 }
 
 /**
@@ -75,7 +77,9 @@ export const STD_SATSER: FresSatser = {
   oppstartPrintUt: 395,
   oppstartPrintInn: 260,
   overhead: 1.5,
-  skjotGrenseKr: 300,             // Eirik 27.11.2026: skjoet naar besparelsen er stor nok (forslag 300)
+  skjotGrenseKr: 300,
+  lagOppstartMin: 10,             // anslag 27.11.2026, Byggoppdrag
+  lagMinPerStk: 3,                // anslag 27.11.2026             // Eirik 27.11.2026: skjoet naar besparelsen er stor nok (forslag 300)
 };
 
 export interface PrisLinje { navn: string; detalj: string; mengde: string; inn: number; ut: number; type: "material" | "maskin" | "arbeid"; }
@@ -123,6 +127,11 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
   linjer.push({ navn: "Maskintid fres", detalj: `${t.omkretsM.toFixed(2)} m${t.kappM ? ` + kapp ${t.kappM.toFixed(2)} m` : ""} x ${p.pass} pass / ${p.mmPerS} mm/s`, mengde: `${r1(fresMin)} min`, inn: fresMin / 60 * s.maskinTimekost, ut: fresMin / 60 * s.maskinTimekost * (1 + s.paaslagMaskin), type: "maskin" });
   linjer.push({ navn: "Maskintid nedsenking", detalj: `${senkBaner} baner x ${s.senkMm} mm / ${s.senkMmPerS} mm/s`, mengde: `${r1(senkMin)} min`, inn: senkMin / 60 * s.maskinTimekost, ut: senkMin / 60 * s.maskinTimekost * (1 + s.paaslagMaskin), type: "maskin" });
   if (valg.fals) linjer.push({ navn: "Maskintid fals", detalj: `${t.utvendigM.toFixed(2)} m / ${falsV} mm/s, 18 000 rpm`, mengde: `${r1(falsMin)} min`, inn: falsMin / 60 * s.maskinTimekost, ut: falsMin / 60 * s.maskinTimekost * (1 + s.paaslagMaskin), type: "maskin" });
+  // lagvis folie oppå elementer med flere farger (utskåret folie-motoren)
+  if (j.lag) {
+    const m2 = j.lag.ark.reduce((a, k) => a + (k.breddeMm * k.lengdeMm) / 1e6, 0);
+    linjer.push({ navn: `Folie oppå, lagvis (${j.lag.ark.length} filer)`, detalj: s.folieInnprisM2 > 0 ? `${s.folieInnprisM2} kr/m² innpris, arkene fra utskåret folie-motoren` : "MANGLER innpris for folien", mengde: `${m2.toFixed(3)} m²`, inn: m2 * s.folieInnprisM2, ut: m2 * s.folieInnprisM2 * (1 + s.paaslagFolie), type: "material" });
+  }
   // arbeidstid
   // oppstartsbolken (oppstart + avslutning) har fast utpris; resten er loepende arbeid
   const bolkMin = s.oppstartMin + s.avslutningMin;
@@ -132,6 +141,7 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
     { navn: `Håndtering (${t.objekter} objekter, O/A ${t.oa.toFixed(3)})`, min: t.objekter * (s.haandteringMinPerObjekt + s.haandteringMinPerOA * t.oa) },
     { navn: `Betjening (${Math.round(s.betjeningAndel * 100)} % av maskintiden)`, min: s.betjeningAndel * maskinMin },
   ];
+  if (j.lag) arbeid.push({ navn: `Folie oppå, lagvis (${j.lag.ark.length} filer, ${j.lag.stk} stk x ${j.lag.farger} farger)`, min: (s.lagOppstartMin ?? 10) * j.lag.ark.length + (s.lagMinPerStk ?? 3) * j.lag.stk * j.lag.farger });
   const applM2 = t.printM2 + t.folieM2;
   if (applM2 > 0) arbeid.splice(2, 0, { navn: `Applisering folie (${applM2.toFixed(2)} m²)`, min: s.appliseringOppstartMin + s.appliseringMinPerM2 * applM2 });
   const lopendeMin = arbeid.reduce((a, b) => a + b.min, 0);
