@@ -209,7 +209,10 @@ async function lesDelerFersk(pdf: Uint8Array, breddeMm: number) {
   const alle = union(...lag.map((l) => l.flate));
   const farget = union(...lag.filter((l) => !l.hvit).map((l) => l.flate));
   const deler: Del[] = [];
-  alle.forEach((poly, i) => {
+  alle.forEach((poly0, i) => {
+    // glipper ingen fres kan lage er tegnefeil og fylles (som GLIPPE_MM i folie-motoren): hull med snittbredde
+    // under 0,1 mm (2 x areal / omkrets). Naerbutikken: 941 slike mellom gradienttrinnene ble frest som hull.
+    const poly = [poly0[0], ...poly0.slice(1).filter((r) => { const a2 = Math.abs(arealMp([[r]])), o = omkretsMp([[r]]); return o > 0 && (2 * a2) / o >= 0.1; })];
     const mp: MultiPoly = [poly];
     const a = arealMp(mp);
     const f = farget.length ? arealMp(snitt(mp, farget)) : 0;
@@ -229,7 +232,8 @@ async function lesDelerFersk(pdf: Uint8Array, breddeMm: number) {
     deler.push({
       id: i, navn: `D${i + 1}`, geo: forenkle(mp, 0.03), print: trengerPrint, farge, farget: f > 0.01 * a, flerfarget: antFarger > 1,
       bunn: bunn || farge, farger: fa,
-      areal: a, omkrets: omkretsMp(mp), objekter: 1, hull: poly.length - 1,
+      areal: a, omkrets: omkretsMp(forenkle(mp, 0.03)),   // fresebanen er den forenklede (Naerbutikken: hakkete klipp ga 50 timer)
+      objekter: 1, hull: poly.length - 1,
     });
   });
   return { k, X0, Y0, deler, lag, gradient, grupper: grupper(deler), levendeTekst: g.levendeTekst, hoyde: (g.bbox[3] - Y0) * k };

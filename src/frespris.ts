@@ -39,6 +39,7 @@ export interface FresSatser {
   skjotGrenseKr?: number;          // et element skjoetes bare naar det sparer mer enn dette i innpris
   lagOppstartMin?: number;         // lagvis folie oppå: per fil (skjæring, oppsett)
   lagMinPerStk?: number;           // lagvis folie oppå: luking og legging per element og farge
+  haandteringMaksOA?: number;      // O/A over dette regnes som dette i håndteringen (smaa bokstaver)
 }
 
 /**
@@ -138,7 +139,7 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
   linjer.push({ navn: "Oppstart og avslutning", detalj: `${s.oppstartMin} min oppstart (plate, fil, oppsett) + ${s.avslutningMin} min avslutning (rydde, avfall, pakke, kvalitetssikre), fast utpris`, mengde: `${bolkMin} min`, inn: bolkMin / 60 * s.arbeidTimekost, ut: s.oppstartUt, type: "arbeid" });
   const arbeid = [
     { navn: `Platebytte (${j.plater.length - 1} stk)`, min: s.plateByttMin * (j.plater.length - 1) },
-    { navn: `Håndtering (${t.objekter} objekter, O/A ${t.oa.toFixed(3)})`, min: t.objekter * (s.haandteringMinPerObjekt + s.haandteringMinPerOA * t.oa) },
+    { navn: `Håndtering (${t.objekter} objekter, O/A ${t.oa.toFixed(3)}${s.haandteringMaksOA !== undefined && t.oa > s.haandteringMaksOA ? `, regnet som ${s.haandteringMaksOA}` : ""})`, min: t.objekter * (s.haandteringMinPerObjekt + s.haandteringMinPerOA * Math.min(t.oa, s.haandteringMaksOA ?? Infinity)) },
     { navn: `Betjening (${Math.round(s.betjeningAndel * 100)} % av maskintiden)`, min: s.betjeningAndel * maskinMin },
   ];
   if (j.lag) arbeid.push({ navn: `Folie oppå, lagvis (${j.lag.ark.length} filer, ${j.lag.stk} stk x ${j.lag.farger} farger)`, min: (s.lagOppstartMin ?? 10) * j.lag.ark.length + (s.lagMinPerStk ?? 3) * j.lag.stk * j.lag.farger });
