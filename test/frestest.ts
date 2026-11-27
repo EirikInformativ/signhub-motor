@@ -160,7 +160,7 @@ const prF = prisFres(hI, plate, { antall: 1, fals: true });
 const prU = prisFres(hI, plate, { antall: 1, fals: false });
 sjekk(prF.maskinMin > prU.maskinMin, `fals gir mer maskintid (${prU.maskinMin.toFixed(1)} til ${prF.maskinMin.toFixed(1)} min)`);
 const ned = prU.linjer.find((l) => l.navn === "Maskintid nedsenking");
-sjekk(!!ned && Math.abs(prU.tall.baner * 10 / 60 - parseFloat(ned!.mengde)) < 0.1, `nedsenking 10 s per bane (${ned?.detalj}, ${ned?.mengde})`);
+sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseFloat(ned!.mengde)) < 0.1, `nedsenking 10 s per bane (${ned?.detalj}, ${ned?.mengde})`);
 // flere eksemplarer med print: ett printoppsett med fem regmerker per plate, ikke per logo (Eirik 27.11.2026)
 {
   const Lk = await lesDeler(b.pdf, 1000);
@@ -196,6 +196,14 @@ sjekk(!!ned && Math.abs(prU.tall.baner * 10 / 60 - parseFloat(ned!.mengde)) < 0.
   const fin = jx.plater.flatMap((p) => p.plasseringer.filter((q) => q.del === 1).map((q) => ({ p, q })));
   const utenfor = fin.every(({ p, q }) => !p.thru || (() => { const [a0, b0, a1, b1] = bbox(q.geo), [t0, u0, t1, u1] = p.thru!; return a1 <= t0 || a0 >= t1 || b1 <= u0 || b0 >= u1; })());
   sjekk(!!jx.skjot?.length && jx.deler.filter((d) => d.print).length === 2 && utenfor, `bare de skjøtte MARTINE-stykkene printes, FINSÅS ligger utenfor printflaten (${jx.deler.filter((d) => d.print).map((d) => d.id)})`);
+}
+// rett kapp paa tvers naar resten er over 400 mm (Eirik 27.11.2026)
+{
+  const jk2 = await planleggFres({ ...b, plateFarge: "#FFFFFF", delValg: {} } as any);
+  const p2 = jk2.plater[jk2.plater.length - 1];
+  const maxX = Math.max(...p2.plasseringer.map((q) => bbox(q.geo)[2]));
+  sjekk(!!p2.kapp && p2.kapp.x >= maxX + FRES_GEO.klaring - 0.01 && b.plate.lengde - p2.kapp.x > 400, `kapp på siste plate ved ${p2.kapp?.x.toFixed(0)} mm, rest ${(b.plate.lengde - (p2.kapp?.x ?? 0)).toFixed(0)} mm`);
+  sjekk(!jk2.plater[0].kapp || b.plate.lengde - jk2.plater[0].kapp.x > 400, "ingen kapp når resten er 400 mm eller mindre");
 }
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");

@@ -113,14 +113,14 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
     linjer.push({ navn: `Folie over platen ${kode}`, detalj: s.folieInnprisM2 > 0 ? `${s.folieInnprisM2} kr/m² innpris, sone langs platen` : "MANGLER innpris for folien", mengde: `${m2.toFixed(3)} m²`, inn: m2 * s.folieInnprisM2, ut: m2 * s.folieInnprisM2 * (1 + s.paaslagFolie), type: "material" });
   }
   // maskintid
-  const fresMin = (t.omkretsM * 1000 * p.pass / p.mmPerS / 60) * s.tomgangFaktor;
+  const fresMin = ((t.omkretsM + t.kappM) * 1000 * p.pass / p.mmPerS / 60) * s.tomgangFaktor;
   const falsV = p.falsMmPerS ?? s.falsMmPerS;
   const falsMin = valg.fals ? (t.utvendigM * 1000 / falsV / 60) * s.tomgangFaktor : 0;
   const senkS = s.senkMm / s.senkMmPerS;
-  const senkBaner = t.baner + (valg.fals ? t.utvBaner : 0);
+  const senkBaner = t.baner + t.kappBaner + (valg.fals ? t.utvBaner : 0);
   const senkMin = senkBaner * senkS / 60;
   const maskinMin = fresMin + falsMin + senkMin;
-  linjer.push({ navn: "Maskintid fres", detalj: `${t.omkretsM.toFixed(2)} m x ${p.pass} pass / ${p.mmPerS} mm/s`, mengde: `${r1(fresMin)} min`, inn: fresMin / 60 * s.maskinTimekost, ut: fresMin / 60 * s.maskinTimekost * (1 + s.paaslagMaskin), type: "maskin" });
+  linjer.push({ navn: "Maskintid fres", detalj: `${t.omkretsM.toFixed(2)} m${t.kappM ? ` + kapp ${t.kappM.toFixed(2)} m` : ""} x ${p.pass} pass / ${p.mmPerS} mm/s`, mengde: `${r1(fresMin)} min`, inn: fresMin / 60 * s.maskinTimekost, ut: fresMin / 60 * s.maskinTimekost * (1 + s.paaslagMaskin), type: "maskin" });
   linjer.push({ navn: "Maskintid nedsenking", detalj: `${senkBaner} baner x ${s.senkMm} mm / ${s.senkMmPerS} mm/s`, mengde: `${r1(senkMin)} min`, inn: senkMin / 60 * s.maskinTimekost, ut: senkMin / 60 * s.maskinTimekost * (1 + s.paaslagMaskin), type: "maskin" });
   if (valg.fals) linjer.push({ navn: "Maskintid fals", detalj: `${t.utvendigM.toFixed(2)} m / ${falsV} mm/s, 18 000 rpm`, mengde: `${r1(falsMin)} min`, inn: falsMin / 60 * s.maskinTimekost, ut: falsMin / 60 * s.maskinTimekost * (1 + s.paaslagMaskin), type: "maskin" });
   // arbeidstid

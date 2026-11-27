@@ -18,6 +18,7 @@ import { prisFres, STD_SATSER, type FresSatser } from "./frespris.ts";
 
 export const FRES_GEO = {
   platekant: 8,       // fresebane til platekant
+  kappMinRest: 400,   // kapp resten av platen bare naar den er lengre enn dette
   klaring: 8,         // mellom fresebaner, og fra fresebane til regmerke
   regR: 3,            // regmerke, 6 mm sirkel
   regSide: 6,         // regmerkene ut fra motivets sidekant
@@ -92,6 +93,8 @@ export interface PlateUtlegg {
   kiss?: Pt[][];
   tekst?: string;        // innholdsoperatorer for FJERN MEG, lokal ramme
   tekstStr?: number;
+  /** rett kapp paa tvers av platen etter siste element, saa resten blir en ren plate (Eirik 27.11.2026) */
+  kapp?: { x: number; y0: number; y1: number };
 }
 export interface FresJobb {
   /** gruppe: print rundt de fargede elementene. plateprint: hele utlegget printes per plate.
@@ -892,6 +895,11 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
       const [x0, y0, x1, y1] = bbox(a);
       if (Math.min(x0, y0, b.plate.lengde - x1, b.plate.bredde - y1) < FRES_GEO.platekant - 0.01) adv.push("Et element ligger nærmere platekanten enn 8 mm.");
     }
+    // rett kapp paa tvers etter alt som ligger paa platen (elementer, print, regmerker, folie), med vanlig klaring
+    const xs = [mx, ...(ut.thru ? [ut.thru[2]] : []), ...ut.merker.map(([x]) => x + FRES_GEO.regR), ...(ut.soner ?? []).map((z) => z.x1)];
+    if (g && thru) { const gm = ut.merker.map(([x]) => x); if (gm.length) xs.push(Math.max(...gm) + FRES_GEO.regR + FRES_GEO.thruUtenfor); }
+    const kx = Math.max(...xs) + FRES_GEO.klaring;
+    if (b.plate.lengde - kx > FRES_GEO.kappMinRest) ut.kapp = { x: kx, y0: -2, y1: b.plate.bredde + 2 };
     return ut;
   });
   return {
@@ -923,6 +931,7 @@ export function fresTall(j: FresJobb, antall: number) {
     omkretsM: omkrets / 1000, utvendigM: utv / 1000, innvendigM: (omkrets - utv) / 1000,
     arealM2: areal / 1e6, objekter, oa: omkrets / 10 / (areal / 100),
     baner, utvBaner,
+    kappM: j.plater.reduce((s2, p) => s2 + (p.kapp ? (p.kapp.y1 - p.kapp.y0) / 1000 : 0), 0), kappBaner: j.plater.filter((p) => p.kapp).length,
     printM2: printAreal / 1e6, folieM2: folieAreal / 1e6, folieM2PerFarge: folie, feltM2: feltAreal / 1e6,
     plater: j.plater.map((p) => ({ lengde: p.brukt[0], hoyde: p.brukt[1], elementer: p.plasseringer.length })),
   };
