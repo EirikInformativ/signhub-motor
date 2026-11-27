@@ -108,7 +108,7 @@ sjekk(fm.some((f) => f.navn.includes("Print")) && fm.some((f) => f.navn.includes
 // valg per element (Eirik 27.11.2026)
 const { lesDeler } = await import("../src/fres.ts");
 const Li = await lesDeler(b.pdf, 4000);
-sjekk(Li.grupper.length === 2 && Li.grupper.some((g) => g.deler.length === 7), `Innovex: to elementer, ikon og tekst med 7 bokstaver (${Li.grupper.map((g) => g.navn + ":" + g.deler.length)})`);
+sjekk(Li.grupper.length === 2 && Li.grupper.some((g) => g.deler.length === 7), `Innovex: to elementer, ikonet og de hvite bokstavene (${Li.grupper.map((g) => g.navn + ":" + g.deler.length)})`);
 const ingen = await planleggFres({ ...b, plateFarge: "#FFFFFF", delValg: {} });
 sjekk(!ingen.deler.some((x) => x.print) && !ingen.thru && ingen.plater.every((p) => !p.merker.length), "ingen avhuking: hele skiltet i platens farge, ingen print");
 const fi0 = await byggFresFiler({ ...b, plateFarge: "#FFFFFF", delValg: {} }, ingen);
@@ -119,7 +119,7 @@ sjekk(allp.modus === "plateprint" && allp.deler.every((x) => x.print), `print p�
 sjekk(allp.plater.every((p) => p.thru && p.merker.length === 5), "printflate og regmerker på hver plate");
 const fia = await byggFresFiler({ ...b, plateFarge: "#FFFFFF", delValg: alt }, allp);
 sjekk(fia.filter((f) => f.navn.includes("Print+thru")).length === allp.plater.length, `én printfil per plate (${fia.map((f) => f.navn).join(" | ")})`);
-// Informativ-typen: sort tekst med rød prikk over en i blir to elementer
+// Informativ-typen: sort tekst med rød prikk over en i blir to elementer, ett per farge
 const d3 = await PDFDocument.create(); const p3 = d3.addPage([300, 100]);
 for (let i = 0; i < 5; i++) p3.drawRectangle({ x: 10 + i * 30, y: 10, width: 20, height: 50, color: rgb(0, 0, 0) });
 p3.drawCircle({ x: 20, y: 75, size: 8, color: rgb(0.89, 0, 0.17) });

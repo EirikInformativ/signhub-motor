@@ -153,29 +153,17 @@ export async function lesDeler(pdf: Uint8Array, breddeMm: number) {
 }
 
 export interface Gruppe { id: number; navn: string; deler: number[]; bbox: [number, number, number, number] }
-/** Elementene slik prosjektlederen ser dem: en tekst er én gruppe, et ikon er én gruppe, og hver farge i fila er sin egen gruppe. */
+/** Elementene slik prosjektlederen ser dem: én gruppe per farge i logofila. */
 export function grupper(deler: Del[]): Gruppe[] {
-  const bb = deler.map((d) => bbox(d.geo));
-  const far = deler.map((_, i) => i);
-  const rot = (i: number): number => (far[i] === i ? i : (far[i] = rot(far[i])));
-  for (let i = 0; i < deler.length; i++) for (let j = i + 1; j < deler.length; j++) {
-    const a = bb[i], c = bb[j];
-    const ha = a[3] - a[1], hc = c[3] - c[1], hmin = Math.min(ha, hc), hmaks = Math.max(ha, hc);
-    const gx = Math.max(0, Math.max(a[0], c[0]) - Math.min(a[2], c[2]));
-    const gy = Math.max(0, Math.max(a[1], c[1]) - Math.min(a[3], c[3]));
-    const sammeLinje = hmaks / hmin < 1.6 && gy === 0 && gx < 0.6 * hmin;     // bokstaver i samme tekst
-    const prikk = gx === 0 && gy < 0.5 * hmaks && hmin < 0.5 * hmaks;          // i-prikk, aksent
-    // ulik farge i fila er alltid hvert sitt element (Eirik 27.11.2026: Informativ, sort tekst og rød prikk)
-    if ((sammeLinje || prikk) && deler[i].farge === deler[j].farge) far[rot(i)] = rot(j);
-  }
-  const m = new Map<number, number[]>();
-  deler.forEach((_, i) => { const r = rot(i); if (!m.has(r)) m.set(r, []); m.get(r)!.push(i); });
-  const ut = [...m.values()].map((ids, k) => {
-    const b2 = ids.map((i) => bb[i]);
-    return { id: k, navn: "", deler: ids.map((i) => deler[i].id),
+  // ett element per farge i logofila, uansett hvor delene ligger (Eirik 27.11.2026)
+  const m = new Map<string, Del[]>();
+  for (const d of deler) { if (!m.has(d.farge)) m.set(d.farge, []); m.get(d.farge)!.push(d); }
+  const ut = [...m.entries()].map(([farge, ds]) => {
+    const b2 = ds.map((d) => bbox(d.geo));
+    return { id: 0, navn: farge, deler: ds.map((d) => d.id),
       bbox: [Math.min(...b2.map((x) => x[0])), Math.min(...b2.map((x) => x[1])), Math.max(...b2.map((x) => x[2])), Math.max(...b2.map((x) => x[3]))] as [number, number, number, number] };
-  }).sort((a, c) => a.bbox[0] - c.bbox[0] || c.bbox[3] - a.bbox[3]);
-  ut.forEach((g, i) => { g.id = i; g.navn = g.deler.length >= 3 ? `Tekst ${i + 1}` : `Element ${i + 1}`; });
+  }).sort((a2, c) => a2.bbox[0] - c.bbox[0] || c.bbox[3] - a2.bbox[3]);
+  ut.forEach((g, i) => { g.id = i; g.navn = `Element ${i + 1}`; });
   return ut;
 }
 
