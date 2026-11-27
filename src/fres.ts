@@ -42,6 +42,11 @@ export interface FresBestilling {
   produkt?: string;     // "Logo"
   foliekode?: string;   // "3165-215"
   antall?: number;
+  /** platens farge (hex) eller "klar". Elementer uten print i en annen farge enn platen gir
+   *  printoppsett per plate (jobben har print) eller innfarget folie over platen (ingen print). */
+  plateFarge?: string;
+  /** foliekoden som legges over platen ved sarg uten print (standard 751-010 for hvitt) */
+  folieKodeSarg?: string;
   /** rekkefolger aa proeve i utlegget (flere gir tettere, tar lengre tid) */
   forsok?: number;
 }
@@ -50,10 +55,13 @@ export interface Del {
   id: number; navn: string;
   geo: MultiPoly;          // i logoens mm, ikke flyttet
   print: boolean;
+  /** fargen som dekker mest av delen i logoen (hex), til kontroll mot platens farge */
+  farge: string;
   areal: number; omkrets: number; objekter: number; hull: number;
 }
 export interface Plassering { del: number; kopi: number; vinkel: number; dx: number; dy: number; geo: MultiPoly; }
 export interface PlateUtlegg {
+  thru?: [number, number, number, number];   // printflaten paa platen (plateprint)
   plasseringer: Plassering[];
   merker: Pt[];          // regmerkesentre paa platen (tomt uten print)
   brukt: [number, number];   // lengde langs x og hoyde langs y som er tatt i bruk, med platekant
@@ -63,6 +71,10 @@ export interface PlateUtlegg {
   tekstStr?: number;
 }
 export interface FresJobb {
+  /** gruppe: print rundt de fargede elementene. plateprint: hele utlegget printes per plate.
+   *  folie: innfarget folie over platen, ingen print. */
+  modus: "gruppe" | "plateprint" | "folie";
+  folieFarge?: string;
   k: number;                 // mm per pt i kilden
   X0: number; Y0: number;    // kildens nullpunkt i pt
   deler: Del[];
@@ -92,8 +104,10 @@ export async function lesDeler(pdf: Uint8Array, breddeMm: number) {
     const mp: MultiPoly = [poly];
     const a = arealMp(mp);
     const f = farget.length ? arealMp(snitt(mp, farget)) : 0;
+    let farge = "#FFFFFF", maks = 0;
+    for (const l of lag) { const a2 = arealMp(snitt(mp, l.flate)); if (a2 > maks) { maks = a2; farge = l.hvit ? "#FFFFFF" : l.hex; } }
     deler.push({
-      id: i, navn: `D${i + 1}`, geo: forenkle(mp, 0.03), print: f > 0.01 * a,
+      id: i, navn: `D${i + 1}`, geo: forenkle(mp, 0.03), print: f > 0.01 * a, farge,
       areal: a, omkrets: omkretsMp(mp), objekter: 1, hull: poly.length - 1,
     });
   });
@@ -155,13 +169,13 @@ function kjerne(hinder: MultiPoly, vinkel: number, res: number): Variant {
 
 class Rutenett {
   W: number; H: number; WW: number; d: Uint32Array;
-  constructor(public L: number, public Bd: number, public res: number) {
+  constructor(public L: number, public Bd: number, public res: number, kantX = FRES_GEO.platekant) {
     this.W = Math.floor(L / res); this.H = Math.floor(Bd / res);
     this.WW = Math.ceil(this.W / 32) + 4;
     this.d = new Uint32Array(this.WW * this.H);
-    const kant = FRES_GEO.platekant - B;
+    const kant = FRES_GEO.platekant - B, kx = kantX - B;
     for (let j = 0; j < this.H; j++) for (let i = 0; i < this.W; i++) {
-      if (i * res < kant || (i + 1) * res > L - kant || j * res < kant || (j + 1) * res > Bd - kant) this.sett(i, j);
+      if (i * res < kx || (i + 1) * res > L - kx || j * res < kant || (j + 1) * res > Bd - kant) this.sett(i, j);
     }
     for (let j = 0; j < this.H; j++) for (let i = this.W; i < this.WW * 32; i++) this.sett(i, j);
   }
@@ -190,6 +204,7 @@ class Rutenett {
   }
 }
 
+let KANT_X = FRES_GEO.platekant;
 function legUt(brikker: Brikke[], rekkef: number[], st: number, plate: FresPlate) {
   const res = FRES_GEO.res;
   const plater: { nett: Rutenett; pl: Plassering[]; maxX: number }[] = [];
@@ -198,7 +213,7 @@ function legUt(brikker: Brikke[], rekkef: number[], st: number, plate: FresPlate
     b.var ??= b.vinkler.map((a) => kjerne(b.hinder, a, res));
     let lagt = false;
     for (let p = 0; p <= plater.length && !lagt; p++) {
-      if (p === plater.length) plater.push({ nett: new Rutenett(plate.lengde, plate.bredde, res), pl: [], maxX: 0 });
+      if (p === plater.length) plater.push({ nett: new Rutenett(plate.lengde, plate.bredde, res, KANT_X), pl: [], maxX: 0 });
       const P = plater[p];
       let best: { s: number; v: Variant; x: number; y: number } | null = null;
       const sorterte = [...b.var].sort((a, c) => st === 0 ? a.kw - c.kw : a.kh - c.kh);
@@ -423,7 +438,26 @@ export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
   const L = await lesDeler(b.pdf, b.breddeMm);
   if (L.levendeTekst) adv.push("Logoen har levende tekst som ikke er gjort om til kurver. Den er IKKE med i fresefilene.");
   const antall = Math.max(1, b.antall ?? 1);
-  const printDeler = L.deler.filter((d) => d.print);
+  const lik = (a: string, c: string) => {
+    if (c === "klar") return false;
+    const h = (x: string) => [1, 3, 5].map((i) => parseInt(x.slice(i, i + 2), 16));
+    const p = h(a), q = h(c); return Math.max(...p.map((v, i) => Math.abs(v - q[i]))) < 60;
+  };
+  const avvik = b.plateFarge ? L.deler.filter((d) => !d.print && !lik(d.farge, b.plateFarge!)) : [];
+  let modus: FresJobb["modus"] = "gruppe";
+  let folieFarge: string | undefined;
+  if (avvik.length && L.deler.some((d) => d.print)) {
+    modus = "plateprint";
+    for (const d of L.deler) d.print = true;
+    adv.push(`Platen har ikke logoens farge (sarg). Jobben har print, så alle elementer printes i samme oppsett, én printfil per plate.`);
+  } else if (avvik.length) {
+    modus = "folie";
+    const farger = [...new Set(avvik.map((d) => d.farge))];
+    folieFarge = farger[0];
+    if (farger.length > 1) adv.push(`Elementene har ${farger.length} ulike farger som ikke er platens (${farger.join(", ")}). Én innfarget folie over platen dekker bare én farge.`);
+  }
+  KANT_X = modus === "plateprint" ? FRES_GEO.platekant + FRES_GEO.regSide + 2 * FRES_GEO.regR + FRES_GEO.thruUtenfor + 2 : FRES_GEO.platekant;
+  const printDeler = modus === "plateprint" ? [] : L.deler.filter((d) => d.print);
   const gruppe = printDeler.length ? union(...printDeler.map((d) => d.geo)) : null;
   let merker: Pt[] = [], thru: [number, number, number, number] | null = null;
   if (gruppe) {
@@ -437,7 +471,7 @@ export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
       const mU = union(...merker.map(([x, y]) => sirkel(x, y, FRES_GEO.regR)));
       brikker.push({ del: -1, kopi: c, geo: gruppe, hinder: union(buffer(gruppe, B), buffer(mU, B)), vinkler: [0, 90, 180, 270], ar: 1e12 });
     }
-    for (const d of L.deler) if (!d.print) {
+    for (const d of L.deler) if (!d.print || modus === "plateprint") {
       const v: number[] = []; for (let a = 0; a < 360; a += 15) v.push(a);
       brikker.push({ del: d.id, kopi: c, geo: d.geo, hinder: buffer(d.geo, B), vinkler: v, ar: d.areal });
     }
@@ -473,6 +507,13 @@ export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
     const alle = P.pl.map((p) => p.geo);
     const [, , mx, my] = bbox(union(...alle));
     const ut: PlateUtlegg = { plasseringer: P.pl, merker: [], brukt: [Math.min(b.plate.lengde, mx + FRES_GEO.platekant), Math.min(b.plate.bredde, my + FRES_GEO.platekant)] };
+    if (modus === "plateprint") {
+      const r = regmerker(union(...alle));
+      ut.merker = r.sentre; ut.thru = r.thru;
+      const [a0, b0, a1, b1] = r.thru;
+      if (a0 < 0 || b0 < 0 || a1 > b.plate.lengde || b1 > b.plate.bredde) adv.push("Printflaten med regmerker går utenfor platen.");
+      if (Math.min(a1 - a0, b1 - b0) > FRES_GEO.maksPrint) adv.push(`Printflaten er ${(a1 - a0).toFixed(0)} x ${(b1 - b0).toFixed(0)} mm, bredere enn ${FRES_GEO.maksPrint} mm på begge ledd.`);
+    }
     const g = P.pl.find((p) => p.del < 0);
     if (g && gruppe && thru) {
       ut.merker = merker.map(([x, y]) => {
@@ -502,6 +543,7 @@ export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
     return ut;
   });
   return {
+    modus, folieFarge,
     k: L.k, X0: L.X0, Y0: L.Y0, deler: L.deler, gruppe, merkerLokalt: merker, thru, plater, advarsler: adv,
     maal: { breddeMm: b.breddeMm, hoydeMm: L.hoyde },
   };
@@ -514,12 +556,15 @@ export function fresTall(j: FresJobb, antall: number) {
   const omkrets = deler.reduce((s, d) => s + d.omkrets, 0) * antall;
   const areal = deler.reduce((s, d) => s + d.areal, 0) * antall;
   const objekter = deler.length * antall;
-  const printAreal = j.thru ? (j.thru[2] - j.thru[0]) * (j.thru[3] - j.thru[1]) * antall : 0;
+  const printAreal = j.modus === "plateprint"
+    ? j.plater.reduce((s2, p) => s2 + (p.thru ? (p.thru[2] - p.thru[0]) * (p.thru[3] - p.thru[1]) : 0), 0)
+    : j.thru ? (j.thru[2] - j.thru[0]) * (j.thru[3] - j.thru[1]) * antall : 0;
+  const folieAreal = j.modus === "folie" ? j.plater.reduce((s2, p) => s2 + p.brukt[0] * p.brukt[1], 0) : 0;
   const feltAreal = j.plater.reduce((s, p) => s + (p.felt ? arealMp(p.felt) : 0), 0);
   return {
     omkretsM: omkrets / 1000, utvendigM: utv / 1000, innvendigM: (omkrets - utv) / 1000,
     arealM2: areal / 1e6, objekter, oa: omkrets / 10 / (areal / 100),
-    printM2: printAreal / 1e6, feltM2: feltAreal / 1e6,
+    printM2: printAreal / 1e6, folieM2: folieAreal / 1e6, feltM2: feltAreal / 1e6,
     plater: j.plater.map((p) => ({ lengde: p.brukt[0], hoyde: p.brukt[1], elementer: p.plasseringer.length })),
   };
 }

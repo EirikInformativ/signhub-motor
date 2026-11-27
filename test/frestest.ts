@@ -3,7 +3,7 @@
 import { readFileSync } from "fs";
 import { planleggFres, FRES_GEO } from "../src/fres.ts";
 import { byggFresFiler } from "../src/frespdf.ts";
-import { prisFres } from "../src/frespris.ts";
+import { prisFres, STD_SATSER } from "../src/frespris.ts";
 import { arealMp, buffer, diff, avstand, union } from "../src/fresgeo.ts";
 
 async function main() {
@@ -49,6 +49,26 @@ sjekk(Math.abs(h.min - 10) < 1, `håndtering ${h.min.toFixed(1)} min (Innovex ca
 console.log(`maskin ${pris.maskinMin.toFixed(1)} min, arbeid ${pris.arbeidMin.toFixed(1)} min, inn ${pris.innpris.toFixed(0)}, ut ${pris.utpris.toFixed(0)}, DG ${(pris.dg * 100).toFixed(1)} %`);
 const falt = prisFres(j, plate, { antall: 1, fals: true });
 sjekk(falt.utpris > pris.utpris, `fals gir hoeyere pris (${(falt.utpris - pris.utpris).toFixed(0)} kr)`);
+// sarg: sort plate under hvite bokstaver, jobben har print -> alt i samme printoppsett per plate
+const sort = { kode: "850900", navn: "PVC sort 19mm", lengde: 3050, bredde: 1220, pass: 3, mmPerS: 60 };
+const js = await planleggFres({ ...b, plate: sort, plateFarge: "#1d1d1b" });
+sjekk(js.modus === "plateprint", `sort plate med print gir plateprint (${js.modus})`);
+sjekk(js.plater.every((p) => p.thru && p.merker.length === 5), "hver plate har printflate og 5 regmerker");
+const fs2 = await byggFresFiler({ ...b, plate: sort, plateFarge: "#1d1d1b" }, js);
+sjekk(fs2.filter((f) => f.navn.includes("Print+thru")).length === js.plater.length, "én printfil per plate, uten kiss");
+sjekk(!fs2.some((f) => /\/Subtype\s*\/Form/.test(new TextDecoder("latin1").decode(f.data))), "ingen Form XObject i sarg-filene");
+// sarg uten print: hvite flater paa sort plate -> innfarget folie over platen
+const { PDFDocument, rgb } = await import("pdf-lib");
+const d = await PDFDocument.create(); const pg = d.addPage([300, 100]);
+pg.drawRectangle({ x: 10, y: 10, width: 80, height: 80, color: rgb(1, 1, 1) });
+pg.drawRectangle({ x: 150, y: 10, width: 120, height: 60, color: rgb(1, 1, 1) });
+const hvit = new Uint8Array(await d.save());
+const jf = await planleggFres({ pdf: hvit, breddeMm: 600, plate: sort, ordrenr: "999999", plateFarge: "#1d1d1b" });
+sjekk(jf.modus === "folie" && jf.folieFarge === "#FFFFFF", `hvitt uten print paa sort plate gir folie (${jf.modus} ${jf.folieFarge})`);
+const pf = prisFres(jf, sort, { antall: 1, fals: false }, { ...STD_SATSER, folieInnprisM2: 100 });
+sjekk(pf.linjer.some((l) => l.navn.startsWith("Folie over platen") && l.inn > 0), "folien er med i prisen");
+const ff = await byggFresFiler({ pdf: hvit, breddeMm: 600, plate: sort, ordrenr: "999999", plateFarge: "#1d1d1b" }, jf);
+sjekk(ff.length === 1 && ff[0].navn.includes("+ folie 751-010"), `bare fresefil, med folien i navnet (${ff.map((x) => x.navn).join(" | ")})`);
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");
 }

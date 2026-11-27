@@ -27,6 +27,8 @@ export interface FresSatser {
   printTrapp: [number, number][];  // [fra m2, kr/m2] utpris (110100)
   printMinM2: number;              // minstedebitering i print-kalkulatoren
   printInnprisM2: number;
+  folieInnprisM2: number;          // innfarget folie over platen ved sarg uten print (751-010)
+  paaslagFolie: number;
   oppstartPrintUt: number;         // 270100
   oppstartPrintInn: number;
   overhead: number;                // bare til DG
@@ -59,6 +61,8 @@ export const STD_SATSER: FresSatser = {
   printTrapp: [[0, 653]],
   printMinM2: 1,
   printInnprisM2: 272,
+  folieInnprisM2: 0,
+  paaslagFolie: 1.0,
   oppstartPrintUt: 395,
   oppstartPrintInn: 260,
   overhead: 1.5,
@@ -93,6 +97,9 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
     linjer.push({ navn: "Print 3165-215", detalj: `${trinn[1]} kr/m² (110100${min})`, mengde: `${m2.toFixed(3)} m²`, inn: m2 * s.printInnprisM2, ut: m2 * trinn[1], type: "material" });
     linjer.push({ navn: "Oppstart print", detalj: "270100", mengde: "1", inn: s.oppstartPrintInn, ut: s.oppstartPrintUt, type: "material" });
   }
+  if (t.folieM2 > 0) {
+    linjer.push({ navn: `Folie over platen (${j.folieFarge ?? ""})`, detalj: s.folieInnprisM2 > 0 ? `${s.folieInnprisM2} kr/m² innpris` : "MANGLER innpris for folien", mengde: `${t.folieM2.toFixed(3)} m²`, inn: t.folieM2 * s.folieInnprisM2, ut: t.folieM2 * s.folieInnprisM2 * (1 + s.paaslagFolie), type: "material" });
+  }
   // maskintid
   const fresMin = (t.omkretsM * 1000 * p.pass / p.mmPerS / 60) * s.tomgangFaktor;
   const falsV = p.falsMmPerS ?? s.falsMmPerS;
@@ -107,7 +114,8 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
     { navn: `Håndtering (${t.objekter} objekter, O/A ${t.oa.toFixed(3)})`, min: t.objekter * (s.haandteringMinPerObjekt + s.haandteringMinPerOA * t.oa) },
     { navn: `Betjening (${Math.round(s.betjeningAndel * 100)} % av maskintiden)`, min: s.betjeningAndel * maskinMin },
   ];
-  if (t.printM2 > 0) arbeid.splice(2, 0, { navn: `Applisering folie (${t.printM2.toFixed(2)} m²)`, min: s.appliseringOppstartMin + s.appliseringMinPerM2 * t.printM2 });
+  const applM2 = t.printM2 + t.folieM2;
+  if (applM2 > 0) arbeid.splice(2, 0, { navn: `Applisering folie (${applM2.toFixed(2)} m²)`, min: s.appliseringOppstartMin + s.appliseringMinPerM2 * applM2 });
   const arbeidMin = arbeid.reduce((a, b) => a + b.min, 0);
   linjer.push({ navn: "Arbeidstid", detalj: `${s.arbeidTimekost} kr/t (860100)`, mengde: `${r1(arbeidMin)} min`, inn: arbeidMin / 60 * s.arbeidTimekost, ut: arbeidMin / 60 * s.arbeidTimekost * (1 + s.paaslagArbeid), type: "arbeid" });
   const innpris = linjer.reduce((a, l) => a + l.inn, 0), utpris = linjer.reduce((a, l) => a + l.ut, 0);

@@ -14,7 +14,7 @@ import {
 } from "pdf-lib";
 import { separasjon } from "./skjaereform.ts";
 import { FRES_GEO, type FresBestilling, type FresJobb } from "./fres.ts";
-import { bbox, type Pt } from "./fresgeo.ts";
+import { bbox, buffer, type Pt } from "./fresgeo.ts";
 import type { MultiPoly } from "./pdfbaner.ts";
 const ClipperLib: any = (clipperModul as any).default ?? clipperModul;
 
@@ -201,7 +201,8 @@ export interface FresFil { navn: string; data: Uint8Array; beskrivelse: string; 
 
 export async function byggPrintfil(b: FresBestilling, j: FresJobb, plateNr: number): Promise<Uint8Array> {
   const p = j.plater[plateNr];
-  const [tx0, ty0, tx1, ty1] = j.thru!;
+  const plateprint = j.modus === "plateprint";
+  const [tx0, ty0, tx1, ty1] = plateprint ? p.thru! : j.thru!;
   const h = 0.125;
   const W = (tx1 - tx0) * PT + 2 * h, H = (ty1 - ty0) * PT + 2 * h;
   const doc = await PDFDocument.load(b.pdf, { ignoreEncryption: true, updateMetadata: false });
@@ -229,11 +230,23 @@ export async function byggPrintfil(b: FresBestilling, j: FresJobb, plateNr: numb
   const lw = (pt: number) => f(pt / PT);
   const [ocReg, ocKiss, ocThru, ocPrint] = ["Regmarks", "Kiss-cut", "Thru-cut", "Print"].map((n) => ocg(doc, n));
   let s = `/OC /Lprint BDC\n`;
-  if (ut) s += `q ${cm}\n${ut}\nQ\n`;
-  s += `q ${cm}\n${innhold}\nQ\n`;
+  if (plateprint) {
+    // hvert element tegnes for seg der det ligger paa platen, klippet til elementet + utfallende
+    const logoCm = `${f(kPt)} 0 0 ${f(kPt)} ${f(-j.X0 * kPt)} ${f(-j.Y0 * kPt)} cm`;
+    for (const q of p.plasseringer) {
+      const a = (q.vinkel * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a);
+      const klipp = ringOps(buffer(q.geo, FRES_GEO.bleed + 0.2));
+      s += `q ${mmCm}\n${klipp}W n\n${f(c)} ${f(sn)} ${f(-sn)} ${f(c)} ${f(q.dx)} ${f(q.dy)} cm\n${logoCm}\n`;
+      if (ut) s += `q\n${ut}\nQ\n`;
+      s += `q\n${innhold}\nQ\nQ\n`;
+    }
+  } else {
+    if (ut) s += `q ${cm}\n${ut}\nQ\n`;
+    s += `q ${cm}\n${innhold}\nQ\n`;
+  }
   if (p.felt?.length) s += `q ${mmCm}\n0 0 1 0 k\n${ringOps(p.felt)}f*\nQ\n`;
   if (p.tekst) s += `q ${mmCm}\n0 0 0 1 k\n${p.tekst}f\nQ\n`;
-  s += `EMC\n/OC /Lreg BDC\nq ${mmCm}\n0 0 0 1 k\n${j.merkerLokalt.map(([x, y]) => sirkelOps(x, y, FRES_GEO.regR)).join("")}f\nQ\nEMC\n`;
+  s += `EMC\n/OC /Lreg BDC\nq ${mmCm}\n0 0 0 1 k\n${(plateprint ? p.merker : j.merkerLokalt).map(([x, y]) => sirkelOps(x, y, FRES_GEO.regR)).join("")}f\nQ\nEMC\n`;
   if (p.kiss?.length) {
     s += `/OC /Lkiss BDC\nq ${mmCm}\n/CSc CS 1 SCN ${lw(0.25)} w 1 j 1 J\n`;
     for (const l of p.kiss) s += l.map(([x, y], i) => `${f(x)} ${f(y)} ${i ? "l" : "m"}`).join("\n") + "\nS\n";
@@ -322,7 +335,7 @@ export async function byggFresFiler(b: FresBestilling, j: FresJobb): Promise<Fre
     const p = j.plater[i];
     const prosess = p.felt?.length ? "Print+kiss+thru" : "Print+thru";
     const del = medPrint.length > 1 ? ` del ${medPrint.indexOf(i) + 1} av ${medPrint.length}` : "";
-    const [tx0, ty0, tx1, ty1] = j.thru!;
+    const [tx0, ty0, tx1, ty1] = j.modus === "plateprint" ? p.thru! : j.thru!;
     filer.push({ navn: `${navn} ${prosess} ${folie}${del} 1 stk 100%.pdf`, data: await byggPrintfil(b, j, i),
       beskrivelse: `Print ${(tx1 - tx0).toFixed(0)} x ${(ty1 - ty0).toFixed(0)} mm` });
   }
@@ -334,7 +347,8 @@ export async function byggFresFiler(b: FresBestilling, j: FresJobb): Promise<Fre
   for (const [n, g] of grupper.entries()) {
     const del = grupper.length > 1 ? ` del ${n + 1} av ${grupper.length}` : "";
     const p = j.plater[g[0]];
-    filer.push({ navn: `${navn} Fres ${plate}${del} ${g.length} stk 100%.pdf`, data: await byggFresefil(j, g[0], b.plate.navn),
+    const folieTekst = j.modus === "folie" ? ` + folie ${b.folieKodeSarg ?? "751-010"}` : "";
+    filer.push({ navn: `${navn} Fres ${plate}${folieTekst}${del} ${g.length} stk 100%.pdf`, data: await byggFresefil(j, g[0], b.plate.navn),
       beskrivelse: `${p.plasseringer.length} elementer, ${p.brukt[0].toFixed(0)} x ${p.brukt[1].toFixed(0)} mm av platen` });
   }
   return filer;
