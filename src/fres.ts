@@ -134,6 +134,9 @@ export interface FresJobb {
   lag?: { ark: { kode: string; breddeMm: number; lengdeMm: number }[]; stk: number; farger: number; filer: { navn: string; data: Uint8Array }[] };
   /** elementer som er delt fordi det var billigere enn aa legge dem helt (Eirik 27.11.2026) */
   skjot?: { del: number; stykker: number; kuttMm: number[]; sparerKr: number }[];
+  /** plateskilt: fres, Summa (kniv) eller hel plate (Eirik 27.11.2026) */
+  vei?: "fres" | "summa" | "helplate";
+  veiTekst?: string;
 }
 
 /* ------------------------------------------------------------------ */

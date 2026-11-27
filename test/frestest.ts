@@ -6,7 +6,7 @@ import { byggFresFiler as byggAlle } from "../src/frespdf.ts";
 // produksjonsfilene; korrektur og produksjonsskisse proeves for seg nederst
 const byggFresFiler = async (...a: Parameters<typeof byggAlle>) => (await byggAlle(...a)).filter((f) => !/_Korrektur_|_Produksjonsskisse_/.test(f.navn));
 import { prisFres, STD_SATSER, printRull } from "../src/frespris.ts";
-import { somPlateskilt, artboard, strekk } from "../src/fresskilt.ts";
+import { somPlateskilt, artboard, strekk, planleggSkilt } from "../src/fresskilt.ts";
 import { PDFDocument as PD, rgb as RGB } from "pdf-lib";
 import { arealMp, buffer, diff, avstand, union, bbox } from "../src/fresgeo.ts";
 
@@ -313,6 +313,37 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
   sjekk(Math.abs(u1 - u0 - 400) < 0.5 && Math.abs(v1 - v0 - 150) < 0.5, `strukket til 400 x 150: ${(u1 - u0).toFixed(1)} x ${(v1 - v0).toFixed(1)} mm`);
   const fS = await byggFresFiler(bS, jS);
   sjekk(fS.some((f) => /Print\+thru/.test(f.navn)) && fS.some((f) => / Fres /.test(f.navn)), `print- og fresefil: ${fS.map((f) => f.navn).join(" | ")}`);
+}
+// tre veier for plateskilt (Eirik 27.11.2026): hel plate, Summa (kniv) og fres
+{
+  const mm = 72 / 25.4;
+  const lag = async (w: number, h: number, r: number | "pil") => {
+    const d = await PD.create(); const p = d.addPage([w * mm, h * mm]); const W = w * mm, H = h * mm;
+    if (r === "pil") p.drawSvgPath(`M0,0 L${W},0 L${W},${H} L${W / 2},${H / 2} L0,${H} Z`, { x: 0, y: H, color: RGB(0.8, 0.1, 0.1) });
+    else if (r === 0) return somPlateskilt(await (async () => { p.drawRectangle({ x: 0, y: 0, width: W, height: H, color: RGB(0.9, 0.8, 0.1) }); return d.save(); })());
+    else { const k = r * mm; p.drawSvgPath(`M${k},0 H${W - k} A${k},${k} 0 0 1 ${W},${k} V${H - k} A${k},${k} 0 0 1 ${W - k},${H} H${k} A${k},${k} 0 0 1 0,${H - k} V${k} A${k},${k} 0 0 1 ${k},0 Z`, { x: 0, y: H, color: RGB(0.2, 0.6, 0.2) }); }
+    return d.save();
+  };
+  const pl = (kode: string, navn: string, L: number, B: number) => ({ kode, navn, lengde: L, bredde: B, pass: 1, mmPerS: 70 });
+  const P3 = pl("850200", "PVC hvit 3mm", 2440, 1220), P5 = pl("850300", "PVC hvit 5mm", 2440, 1220), VB = pl("851500", "Vikubond hvit 3mm", 2000, 1000), MG = pl("850100", "Magnet", 10000, 1070);
+  const vei = async (pdf: Uint8Array, w: number, plate: any, n = 1) => (await planleggSkilt({ pdf, breddeMm: w, plate, ordrenr: "999999", produkt: "Skilt", antall: n, plateFarge: "#FFFFFF", plateskilt: true, delValg: { 0: "print" } } as any));
+  const j1 = await vei(await lag(500, 300, 0), 500, P3, 5);
+  sjekk(j1.vei === "summa" && j1.plater.reduce((a, p) => a + p.plasseringer.length, 0) === 5, `rektangel i PVC 3 mm: Summa, 5 stk (${j1.vei})`);
+  sjekk((await vei(await lag(500, 300, 10), 500, P3)).vei === "summa", "R10 i PVC 3 mm: Summa");
+  sjekk((await vei(await lag(500, 300, 5), 500, P3)).vei === "summa", "R5 i PVC 3 mm: Summa (minste radius)");
+  sjekk((await vei(await lag(500, 300, 2), 500, P3)).vei === "fres", "R2 i PVC 3 mm: fres");
+  sjekk((await vei(await lag(500, 300, 10), 500, P5)).vei === "fres", "R10 i PVC 5 mm: fres (bare rette linjer på kniv)");
+  sjekk((await vei(await lag(500, 300, 0), 500, P5)).vei === "summa", "rektangel i PVC 5 mm: Summa");
+  sjekk((await vei(await lag(500, 300, "pil"), 500, P3)).vei === "fres", "konkav form i PVC 3 mm: fres");
+  sjekk((await vei(await lag(500, 300, 0), 500, VB)).vei === "fres", "Vikubond: fres");
+  sjekk((await vei(await lag(400, 300, "pil"), 400, MG)).vei === "summa", "magnet: alltid kniv");
+  const jh = await vei(await lag(2440, 1220, 0), 2440, P3, 2);
+  sjekk(jh.vei === "helplate" && jh.plater.length === 2, `2440 x 1220 i PVC 3 mm: hel plate, 2 plater (${jh.vei})`);
+  const bh = { pdf: await lag(500, 300, 10), breddeMm: 500, plate: P3, ordrenr: "999999", produkt: "Skilt", antall: 3, plateskilt: true, delValg: { 0: "print" } } as any;
+  const fh = await byggAlle(bh, await planleggSkilt(bh));
+  sjekk(fh.some((f) => f.navn === "999999 Skilt Print+thru 3165-215 3 stk 100%.pdf") && !fh.some((f) => / Fres /.test(f.navn)), `Summa: én printfil med antall, ingen fresefil (${fh.map((f) => f.navn).join(" | ")})`);
+  const pr = prisFres(j1, { pass: 1, mmPerS: 70, bredde: 1220 }, { antall: 5, fals: false });
+  sjekk(pr.linjer.some((l) => l.navn === "Maskintid Summa") && !pr.linjer.some((l) => /fres/i.test(l.navn)), "Summa-pris: ingen freselinjer");
 }
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");

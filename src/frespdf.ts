@@ -200,7 +200,7 @@ export function filnavnDel(s: string) {
 
 export interface FresFil { navn: string; data: Uint8Array; beskrivelse: string; }
 
-export async function byggPrintfil(b: FresBestilling, j: FresJobb, plateNr: number): Promise<Uint8Array> {
+export async function byggPrintfil(b: FresBestilling, j: FresJobb, plateNr: number, thruGeo?: MultiPoly): Promise<Uint8Array> {
   const p = j.plater[plateNr];
   const plateprint = j.modus === "plateprint";
   const [tx0, ty0, tx1, ty1] = plateprint ? p.thru! : j.thru!;
@@ -253,7 +253,8 @@ export async function byggPrintfil(b: FresBestilling, j: FresJobb, plateNr: numb
     for (const l of p.kiss) s += l.map(([x, y], i) => `${f(x)} ${f(y)} ${i ? "l" : "m"}`).join("\n") + "\nS\n";
     s += `Q\nEMC\n`;
   }
-  s += `/OC /Lthru BDC\nq ${mmCm}\n/CSt CS 1 SCN ${lw(0.25)} w 0 j\n${f(tx0)} ${f(ty0)} ${f(tx1 - tx0)} ${f(ty1 - ty0)} re S\nQ\nEMC\n`;
+  // plateskilt paa Summa: thru-cut langs skiltets form (kniven gaar gjennom folie og plate)
+  s += `/OC /Lthru BDC\nq ${mmCm}\n/CSt CS 1 SCN ${lw(0.25)} w 0 j\n${thruGeo ? ringOps(thruGeo) + "S" : `${f(tx0)} ${f(ty0)} ${f(tx1 - tx0)} ${f(ty1 - ty0)} re S`}\nQ\nEMC\n`;
 
   const res = doc.context.obj({});
   for (const [kat, d] of nyeRes) res.set(PDFName.of(kat), d);
@@ -339,6 +340,7 @@ export async function byggFresFiler(b: FresBestilling, j: FresJobb): Promise<Fre
   const navn = `${b.ordrenr} ${filnavnDel(b.produkt ?? "Logo")}`;
   const folie = b.foliekode ?? "3165-215";
   const filer: FresFil[] = [];
+  if (j.vei === "summa" || j.vei === "helplate") return byggSkiltFiler(b, j, navn, folie);
   // like plater slaas sammen, ogsaa printfilene (settet kjoeres flere ganger)
   const sign = j.plater.map(plateSignatur);
   const printGr: number[][] = [];
@@ -373,6 +375,24 @@ export async function byggFresFiler(b: FresBestilling, j: FresJobb): Promise<Fre
   try { filer.push({ navn: `${b.ordrenr}_Produksjonsskisse_${obj}.pdf`, data: await byggProduksjonsskisse(b, j, filer, printSider), beskrivelse: "Produksjonsskisse: platene, mål og arbeidsrekkefølge" }); }
   catch (e) { console.error("produksjonsskisse:", e); }
   try { filer.push({ navn: `${b.ordrenr}_Korrektur_${obj}_rev1.pdf`, data: await byggKorrektur(b, j), beskrivelse: "Korrektur til kunden, logoen i målestokk" }); }
+  catch (e) { console.error("korrektur:", e); }
+  return filer;
+}
+
+/** Plateskilt paa Summa eller hel plate: én printfil med ett skilt og antall i navnet, som klebemerke levert ett og ett. */
+async function byggSkiltFiler(b: FresBestilling, j: FresJobb, navn: string, folie: string): Promise<FresFil[]> {
+  const d = j.deler[0], antall = Math.max(1, b.antall ?? 1);
+  const summa = j.vei === "summa";
+  const thruGeo = summa ? d.geo : buffer(d.geo.map((pg) => [pg[0]]), FRES_GEO.bleed, false);
+  const pdata = await byggPrintfil(b, j, 0, thruGeo);
+  const [x0, y0, x1, y1] = bbox(d.geo);
+  const filer: FresFil[] = [{ navn: `${navn} Print+thru ${folie} ${antall} stk 100%.pdf`, data: pdata,
+    beskrivelse: summa ? `Skilt ${(x1 - x0).toFixed(0)} x ${(y1 - y0).toFixed(0)} mm. Folien legges på platen, Summa skjærer gjennom folie og plate langs thru-linjen` :
+      `Hel plate ${(x1 - x0).toFixed(0)} x ${(y1 - y0).toFixed(0)} mm. Folien skjæres ${FRES_GEO.bleed} mm utenfor platen, legges på og renskjæres langs kanten` }];
+  const obj = filnavnDel(b.produkt ?? "Skilt").replace(/ /g, "");
+  try { filer.push({ navn: `${b.ordrenr}_Produksjonsskisse_${obj}.pdf`, data: await byggProduksjonsskisse(b, j, filer, new Map([[0, pdata]])), beskrivelse: "Produksjonsskisse: platene, mål og arbeidsrekkefølge" }); }
+  catch (e) { console.error("produksjonsskisse:", e); }
+  try { filer.push({ navn: `${b.ordrenr}_Korrektur_${obj}_rev1.pdf`, data: await byggKorrektur(b, j), beskrivelse: "Korrektur til kunden, skiltet i målestokk" }); }
   catch (e) { console.error("korrektur:", e); }
   return filer;
 }

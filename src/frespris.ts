@@ -29,6 +29,10 @@ export interface FresSatser {
   senkMmPerS: number;              // senkehastighet (loeft er raskt og regnes ikke)
   falsMmPerS: number;
   printTrapp: [number, number][];  // [fra m2, kr/m2] utpris (110100)
+  plateHentMin?: number;           // plateskilt paa Summa og hel plate: hente platen paa lager (Eirik 27.11.2026)
+  renskjaeringMinPerM?: number;    // hel plate: renskjaere folien langs platekanten (SignHub-operasjonen Renskjaering)
+  summaTimekost?: number;          // Summa kr/t: gjenanskaffelse + vedlikehold / timer. ANSLAG til Eirik gir tallene
+  summaMmPerS?: number;            // knivhastighet gjennom plate, ANSLAG
   printMinM2: number;              // utgaatt 27.11.2026 (Eirik): print prises som platekapp, se printRull
   printRullMm?: number;            // rullbredden folien kjoepes i (3165-215: 1370)
   printMaksMm?: number;            // printbar bredde (1300)
@@ -75,6 +79,10 @@ export const STD_SATSER: FresSatser = {
   printTrapp: [[0, 653]],
   printMinM2: 0,                  // Eirik 27.11.2026: ingen minstedebitering, prinsippet fra platekapp
   printRullMm: 1370,
+  plateHentMin: 5,
+  renskjaeringMinPerM: 0.25,
+  summaTimekost: 0,               // ANSLAG: mangler pris paa ny Summa og timer per aar
+  summaMmPerS: 20,                // ANSLAG
   printMaksMm: 1300,
   printInnprisM2: 272,
   folieInnprisM2: 0,
@@ -130,6 +138,7 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
     const kode = valg.folieKoder?.[farge] ?? farge;
     linjer.push({ navn: `Folie over platen ${kode}`, detalj: s.folieInnprisM2 > 0 ? `${s.folieInnprisM2} kr/m² innpris, sone langs platen` : "MANGLER innpris for folien", mengde: `${m2.toFixed(3)} m²`, inn: m2 * s.folieInnprisM2, ut: m2 * s.folieInnprisM2 * (1 + s.paaslagFolie), type: "material" });
   }
+  if (j.vei === "summa" || j.vei === "helplate") return prisSkilt(j, t, linjer, s);
   // maskintid
   const fresMin = ((t.omkretsM + t.kappM) * 1000 * p.pass / p.mmPerS / 60) * s.tomgangFaktor;
   const falsV = p.falsMmPerS ?? s.falsMmPerS;
@@ -181,4 +190,24 @@ export function printRull(ruter: [number, number][], maks: number): { lengde: nu
     ut.push({ lengde: lengde + radL, bredde: Math.max(bredde, rad) });
   }
   return ut;
+}
+
+/** Plateskilt paa Summa (kniv) eller hel plate: print + plate + det som er felles med fresen (Eirik 27.11.2026).
+ *  Oppsett av Summa ligger i printkalkulatoren (270100). */
+function prisSkilt(j: FresJobb, t: ReturnType<typeof fresTall>, linjer: PrisLinje[], s: FresSatser): FresPris {
+  const summa = j.vei === "summa";
+  const knivMin = summa ? (t.omkretsM * 1000 / (s.summaMmPerS ?? 20) / 60) : 0;
+  if (summa) linjer.push({ navn: "Maskintid Summa", detalj: `${t.omkretsM.toFixed(2)} m / ${s.summaMmPerS ?? 20} mm/s, ${s.summaTimekost ?? 0} kr/t (anslag)`, mengde: `${r1(knivMin)} min`, inn: knivMin / 60 * (s.summaTimekost ?? 0), ut: knivMin / 60 * (s.summaTimekost ?? 0) * (1 + s.paaslagMaskin), type: "maskin" });
+  const arbeid: { navn: string; min: number }[] = [
+    { navn: `Hente plate (${j.plater.length} stk)`, min: (s.plateHentMin ?? 5) },
+    { navn: `Rengjøring og foliering (${t.printM2.toFixed(2)} m²)`, min: s.appliseringOppstartMin + s.appliseringMinPerM2 * t.printM2 },
+  ];
+  if (summa) arbeid.push({ navn: `Betjening og håndtering (${Math.round(s.betjeningAndel * 100)} % av knivtiden)`, min: s.betjeningAndel * knivMin });
+  else arbeid.push({ navn: `Renskjæring langs platekanten (${t.omkretsM.toFixed(1)} m)`, min: (s.renskjaeringMinPerM ?? 0.25) * t.omkretsM });
+  arbeid.push({ navn: "Avslutning (rydde, avfall, pakke, kvalitetssikre)", min: s.avslutningMin });
+  const arbeidMin = arbeid.reduce((a, b) => a + b.min, 0);
+  linjer.push({ navn: "Arbeidstid", detalj: `${s.arbeidTimekost} kr/t (860100)`, mengde: `${r1(arbeidMin)} min`, inn: arbeidMin / 60 * s.arbeidTimekost, ut: arbeidMin / 60 * s.arbeidTimekost * (1 + s.paaslagArbeid), type: "arbeid" });
+  const innpris = linjer.reduce((a, l) => a + l.inn, 0), utpris = linjer.reduce((a, l) => a + l.ut, 0);
+  const innprisOverhead = innpris * s.overhead;
+  return { linjer, maskinMin: knivMin, arbeidMin, arbeid, innpris, utpris, innprisOverhead, dg: utpris > 0 ? (utpris - innprisOverhead) / utpris : 0, tall: t };
 }

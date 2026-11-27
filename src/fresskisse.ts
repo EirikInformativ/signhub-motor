@@ -5,7 +5,7 @@
  */
 import { PDFDocument, StandardFonts, rgb, degrees, type PDFFont, type PDFPage, type PDFEmbeddedPage } from "pdf-lib";
 import { KORREKTURMAL } from "./fresmal.ts";
-import { lesDeler, grupper, plateSignatur, type FresBestilling, type FresJobb } from "./fres.ts";
+import { lesDeler, grupper, plateSignatur, FRES_GEO, type FresBestilling, type FresJobb } from "./fres.ts";
 import { bbox } from "./fresgeo.ts";
 import type { MultiPoly } from "./pdfbaner.ts";
 
@@ -93,7 +93,7 @@ export async function byggKorrektur(b: FresBestilling, j: FresJobb): Promise<Uin
   const t: Tegner = { page, H: 841.89, reg: await doc.embedFont(StandardFonts.Helvetica), bold: await doc.embedFont(StandardFonts.HelveticaBold) };
   const LM = 21.26, RM = 575.45, produkt = b.produkt ?? "Logo", B = Math.round(b.breddeMm), H = Math.round(F.L.hoyde);
   T(t, LM, 62, produkt.toUpperCase(), "bold", 22);
-  T(t, LM, 80, `Utfrest i ${b.plate.navn}`, "reg", 13);
+  T(t, LM, 80, j.vei === "summa" || j.vei === "helplate" ? `Skilt i ${b.plate.navn}` : `Utfrest i ${b.plate.navn}`, "reg", 13);
   T(t, RM, 62, "KORREKTUR", "bold", 14, INK, "r"); T(t, RM, 80, `Ordre ${b.ordrenr}  ·  rev. 1`, "reg", 11, INK, "r");
   Lj(t, [LM, 92], [RM, 92]);
   const rader: [string, string][] = [["Ordrenr.", b.ordrenr], ["Format", `${B} x ${H} mm`], ["Antall", `${Math.max(1, b.antall ?? 1)} stk`],
@@ -127,6 +127,16 @@ export function feltTekst(z: { x0: number; y0: number; x1: number; y1: number },
 /** Arbeidsrekkefoelgen, kort, ut fra hva jobben inneholder. */
 function arbeid(b: FresBestilling, j: FresJobb): string[] {
   const steg: string[] = [];
+  const n = Math.max(1, b.antall ?? 1), folie = b.foliekode ?? "3165-215";
+  if (j.vei === "summa") {
+    return [`Hent ${j.plater.length > 1 ? `${j.plater.length} plater` : "platen"} på lager.`, `Print på Colorado (${folie}), ${n} stk.`,
+      "Rengjør platen og legg på printene ett og ett, med regmerkene hele.",
+      `Skjær gjennom folie og plate på Summa med kniv, kamera på regmerkene. Kjør fila ${n} gang${n > 1 ? "er" : ""}.`, "Kvalitetssikre, rydd og pakk."];
+  }
+  if (j.vei === "helplate") {
+    return [`Hent ${n > 1 ? `${n} hele plater` : "en hel plate"} på lager.`, `Print på Colorado (${folie}), ${n} stk, og thru på Summa (folien ${FRES_GEO.bleed} mm større enn platen).`,
+      "Rengjør platen og legg på folien.", "Renskjær langs platekanten med kniv.", "Kvalitetssikre, rydd og pakk."];
+  }
   const pr = j.plater.filter((p) => p.merker.length);
   const soner = j.plater.flatMap((p) => p.soner ?? []);
   if (soner.length) {
@@ -168,14 +178,14 @@ export async function byggProduksjonsskisse(b: FresBestilling, j: FresJobb, file
   const unike: { i: number; n: number }[] = [];
   j.plater.forEach((p, i) => { const u = unike.find((x) => plateSignatur(j.plater[x.i]) === plateSignatur(p)); if (u) u.n++; else unike.push({ i, n: 1 }); });
   T(t, LM, 48, "PRODUKSJONSSKISSE", "bold", 20);
-  T(t, LM, 66, `Utfrest ${objekt.toLowerCase()}, ${Math.max(1, b.antall ?? 1)} stk, ${j.plater.length} plate${j.plater.length > 1 ? "r" : ""}`, "reg", 12);
+  T(t, LM, 66, `${j.vei === "summa" ? "Skilt skåret på Summa" : j.vei === "helplate" ? "Skilt i hel plate" : `Utfrest ${objekt.toLowerCase()}`}, ${Math.max(1, b.antall ?? 1)} stk, ${j.plater.length} plate${j.plater.length > 1 ? "r" : ""}`, "reg", 12);
   T(t, RM, 48, `Ordre ${b.ordrenr}`, "bold", 13, INK, "r"); T(t, RM, 66, dato(), "reg", 10, INK, "r");
   Lj(t, [LM, 76], [RM, 76]);
   const print = filer.filter((f) => /Print/.test(f.navn)).map((f) => f.navn), fres = filer.filter((f) => / Fres /.test(f.navn)).map((f) => f.navn);
   const lag = filer.filter((f) => /Kiss|Appliser/.test(f.navn) && !/Print/.test(f.navn)).map((f) => f.navn);
   const linjer: [string, string][] = [["Materiale", `${b.plate.navn}, ${F.overflate}`]];
   if (print.length) linjer.push(["Printfil", print.join(", ")]);
-  linjer.push(["Fresefiler", fres.join(", ")]);
+  if (fres.length) linjer.push(["Fresefiler", fres.join(", ")]);
   if (lag.length) linjer.push(["Folie oppå", lag.join(", ")]);
   linjer.push(["Mål", "mm"]);
   let y = 94;
@@ -224,7 +234,7 @@ export async function byggProduksjonsskisse(b: FresBestilling, j: FresJobb, file
     T(t, x, bunn + 13, `Plate ${k + 1}${n > 1 ? `, ${n} stk` : ""}`, "bold", 9.5);
     x += PL * s + gap;
   }
-  T(t, LM, bunn + 27, `Grønt: fresebane${j.plater.some((p) => p.kapp) ? ", rødt stiplet: kapp" : ""}. Platen ${PL} x ${PB} mm, målene er utlegget på platen.`, "reg", 8, GREY);
+  T(t, LM, bunn + 27, `Grønt: ${j.vei === "summa" ? "knivlinje" : j.vei === "helplate" ? "platekant" : "fresebane"}${j.plater.some((p) => p.kapp) ? ", rødt stiplet: kapp" : ""}. Platen ${PL} x ${PB} mm, målene er utlegget på platen.`, "reg", 8, GREY);
   // hoeyre kolonne
   const kx = RM - KOL;
   T(t, kx, top + 4, "Ferdig logo", "bold", 11);
