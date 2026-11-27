@@ -233,7 +233,7 @@ export async function byggPrintfil(b: FresBestilling, j: FresJobb, plateNr: numb
   if (plateprint) {
     // hvert element tegnes for seg der det ligger paa platen, klippet til elementet + utfallende
     const logoCm = `${f(kPt)} 0 0 ${f(kPt)} ${f(-j.X0 * kPt)} ${f(-j.Y0 * kPt)} cm`;
-    for (const q of p.plasseringer.filter((q2) => q2.del >= 0 && j.deler[q2.del]?.print)) {
+    for (const q of p.plasseringer.filter((q2) => q2.del >= 0 && j.deler.find((d) => d.id === q2.del)?.print)) {
       const a = (q.vinkel * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a);
       const klipp = ringOps(buffer(q.geo, FRES_GEO.bleed + 0.2));
       s += `q ${mmCm}\n${klipp}W n\n${f(c)} ${f(sn)} ${f(-sn)} ${f(c)} ${f(q.dx)} ${f(q.dy)} cm\n${logoCm}\n`;

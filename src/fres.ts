@@ -77,6 +77,8 @@ export interface Del {
   /** flere farger i samme element: kan ikke skjæres i én folie */
   flerfarget: boolean;
   areal: number; omkrets: number; objekter: number; hull: number;
+  /** skjoett stykke: id-en til elementet det er kuttet fra */
+  opphav?: number;
 }
 export interface Plassering { del: number; kopi: number; vinkel: number; dx: number; dy: number; geo: MultiPoly; }
 export interface FolieSone { farge: string; x0: number; x1: number; y0: number; y1: number }
@@ -654,7 +656,7 @@ function delLange(L: Lest, plate: FresPlate, medPrint: boolean): { L: Lest; skjo
     if (biter.length < 2) { deler.push(d); continue; }
     biter.forEach((mp, i) => {
       const id = i === 0 ? d.id : nesteId++;
-      deler.push({ ...d, id, geo: mp, areal: arealMp(mp), omkrets: omkretsMp(mp), objekter: mp.length, hull: mp.reduce((s2, pg) => s2 + pg.length - 1, 0) });
+      deler.push({ ...d, id, opphav: d.id, geo: mp, areal: arealMp(mp), omkrets: omkretsMp(mp), objekter: mp.length, hull: mp.reduce((s2, pg) => s2 + pg.length - 1, 0) });
       if (i > 0) nyttFra.set(id, d.id);
     });
     skjot.push({ del: d.id, stykker: biter.length, kuttMm: kutt.map((p) => Math.round(p - start)) });
@@ -855,7 +857,7 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
     const sonerUt = P.soner.filter((z) => z.farge !== "print");
     const ut: PlateUtlegg = { soner: sonerUt.length ? P.soner.map((z, i, a) => ({ ...z, x1: Math.min(b.plate.lengde, i < a.length - 1 ? a[i + 1].x0 : z.x1 + m), y0: Math.max(0, z.y0 - m), y1: Math.min(b.plate.bredde, z.y1 + m) })).filter((z) => z.farge !== "print") : undefined, plasseringer: P.pl, merker: [], brukt: [Math.min(b.plate.lengde, mx + FRES_GEO.platekant), Math.min(b.plate.bredde, my + FRES_GEO.platekant)] };
     if (modus === "plateprint") {
-      const pa = P.pl.filter((q) => q.del >= 0 && L.deler[q.del]?.print).map((q) => q.geo);
+      const pa = P.pl.filter((q) => q.del >= 0 && L.deler.find((d) => d.id === q.del)?.print).map((q) => q.geo);
       const r = pa.length ? regmerker(union(...pa)) : null;
       if (r) {
       ut.merker = r!.sentre; ut.thru = r!.thru;

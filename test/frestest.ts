@@ -190,6 +190,12 @@ sjekk(!!ned && Math.abs(prU.tall.baner * 10 / 60 - parseFloat(ned!.mengde)) < 0.
   sjekk(jm2.plater[0].plasseringer.every((q) => q.vinkel % 90 === 0), `alle stykker ligger rett (${jm2.plater[0].plasseringer.map((q) => q.vinkel)})`);
   const jm3 = await planleggFres({ ...b, pdf: mf, breddeMm: 2000, plateFarge: "#FFFFFF", delValg: dvm, satser: { skjotGrenseKr: 100000 } } as any);
   sjekk(!jm3.skjot, "med høy grense blir elementet stående helt");
+  // stykkene slaas opp paa id, ikke plass i lista: bare MARTINE printes, FINSAAS ikke
+  const dvx: Record<number, "print" | "ingen"> = { 0: "print", 1: "ingen" };
+  const jx = await planleggFres({ ...b, pdf: mf, breddeMm: 2000, plateFarge: "#FFFFFF", delValg: dvx } as any);
+  const fin = jx.plater.flatMap((p) => p.plasseringer.filter((q) => q.del === 1).map((q) => ({ p, q })));
+  const utenfor = fin.every(({ p, q }) => !p.thru || (() => { const [a0, b0, a1, b1] = bbox(q.geo), [t0, u0, t1, u1] = p.thru!; return a1 <= t0 || a0 >= t1 || b1 <= u0 || b0 >= u1; })());
+  sjekk(!!jx.skjot?.length && jx.deler.filter((d) => d.print).length === 2 && utenfor, `bare de skjøtte MARTINE-stykkene printes, FINSÅS ligger utenfor printflaten (${jx.deler.filter((d) => d.print).map((d) => d.id)})`);
 }
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");
