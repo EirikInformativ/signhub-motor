@@ -39,28 +39,28 @@ export interface FresSatser {
   skjotGrenseKr?: number;          // et element skjoetes bare naar det sparer mer enn dette i innpris
   lagOppstartMin?: number;         // lagvis folie oppå: per fil (skjæring, oppsett)
   lagMinPerStk?: number;           // lagvis folie oppå: luking og legging per element og farge
-  haandteringMaksOA?: number;      // O/A over dette regnes som dette i håndteringen (smaa bokstaver)
 }
 
 /**
  * Maskinkost per time: leasing MultiCam 3304 (Nordea Finans 11894726,
  * 12 304 kr/mnd = 147 648 kr/aar) pluss anslag verktoey 15 000, vedlikehold
- * 15 000, stroem 5 000, forsikring 3 000 = 185 648 kr/aar, delt paa 230 timer
- * (1 time per dag, Eirik 26.11.2026) = 807 kr/t, rundet til 810.
+ * 15 000, stroem 5 000, forsikring 3 000 = 185 648 kr/aar. Eirik 27.11.2026: vaer mer
+ * pessimistisk paa timene enn 1 time per dag (230 t): 175 t/aar (ca. 45 min per arbeidsdag)
+ * = 1 061 kr/t, rundet til 1 060.
  */
 export const STD_SATSER: FresSatser = {
   plateInnprisM2: 625.92,
-  maskinTimekost: 810,
+  maskinTimekost: 1060,
   arbeidTimekost: 561,
-  paaslagPlate: 1.0,
+  paaslagPlate: 1.5,             // Eirik 27.11.2026: 150 %
   paaslagRest: 0.3,
-  paaslagMaskin: 1.0,
-  paaslagArbeid: 1.0,             // Eirik 27.11.2026: opp fra 50 %
+  paaslagMaskin: 1.5,
+  paaslagArbeid: 1.5,             // Eirik 27.11.2026: 50 til 100 til 150 %
   oppstartMin: 15,
   avslutningMin: 15,              // Eirik 27.11.2026: rydde, avfall, pakke, kvalitetssikre
   oppstartUt: 750,                // Eirik 27.11.2026: bolken prises som prislistens oppstart fres
   plateByttMin: 10,
-  appliseringOppstartMin: 2,
+  appliseringOppstartMin: 5,      // Eirik 27.11.2026
   appliseringMinPerM2: 1,
   haandteringMinPerObjekt: 0.35,
   haandteringMinPerOA: 5,
@@ -74,7 +74,7 @@ export const STD_SATSER: FresSatser = {
   printMinM2: 1,
   printInnprisM2: 272,
   folieInnprisM2: 0,
-  paaslagFolie: 1.0,
+  paaslagFolie: 1.5,
   oppstartPrintUt: 395,
   oppstartPrintInn: 260,
   overhead: 1.5,
@@ -139,7 +139,7 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
   linjer.push({ navn: "Oppstart og avslutning", detalj: `${s.oppstartMin} min oppstart (plate, fil, oppsett) + ${s.avslutningMin} min avslutning (rydde, avfall, pakke, kvalitetssikre), fast utpris`, mengde: `${bolkMin} min`, inn: bolkMin / 60 * s.arbeidTimekost, ut: s.oppstartUt, type: "arbeid" });
   const arbeid = [
     { navn: `Platebytte (${j.plater.length - 1} stk)`, min: s.plateByttMin * (j.plater.length - 1) },
-    { navn: `Håndtering (${t.objekter} objekter, O/A ${t.oa.toFixed(3)}${s.haandteringMaksOA !== undefined && t.oa > s.haandteringMaksOA ? `, regnet som ${s.haandteringMaksOA}` : ""})`, min: t.objekter * (s.haandteringMinPerObjekt + s.haandteringMinPerOA * Math.min(t.oa, s.haandteringMaksOA ?? Infinity)) },
+    { navn: `Håndtering (${t.objekter} objekter, O/A ${t.oa.toFixed(3)})`, min: t.objekter * (s.haandteringMinPerObjekt + s.haandteringMinPerOA * t.oa) },
     { navn: `Betjening (${Math.round(s.betjeningAndel * 100)} % av maskintiden)`, min: s.betjeningAndel * maskinMin },
   ];
   if (j.lag) arbeid.push({ navn: `Folie oppå, lagvis (${j.lag.ark.length} filer, ${j.lag.stk} stk x ${j.lag.farger} farger)`, min: (s.lagOppstartMin ?? 10) * j.lag.ark.length + (s.lagMinPerStk ?? 3) * j.lag.stk * j.lag.farger });
