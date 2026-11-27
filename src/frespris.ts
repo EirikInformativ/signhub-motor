@@ -79,7 +79,7 @@ export interface FresPris {
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
-export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde: number; falsMmPerS?: number }, valg: { antall: number; fals: boolean }, s: FresSatser = STD_SATSER): FresPris {
+export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde: number; falsMmPerS?: number }, valg: { antall: number; fals: boolean; folieKoder?: Record<string, string> }, s: FresSatser = STD_SATSER): FresPris {
   const t = fresTall(j, valg.antall);
   const linjer: PrisLinje[] = [];
   // plate: brukt lengde x full bredde, resten av bredden med lavere paaslag
@@ -97,8 +97,10 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
     linjer.push({ navn: "Print 3165-215", detalj: `${trinn[1]} kr/m² (110100${min})`, mengde: `${m2.toFixed(3)} m²`, inn: m2 * s.printInnprisM2, ut: m2 * trinn[1], type: "material" });
     linjer.push({ navn: "Oppstart print", detalj: "270100", mengde: "1", inn: s.oppstartPrintInn, ut: s.oppstartPrintUt, type: "material" });
   }
-  if (t.folieM2 > 0) {
-    linjer.push({ navn: `Folie over platen (${j.folieFarge ?? ""})`, detalj: s.folieInnprisM2 > 0 ? `${s.folieInnprisM2} kr/m² innpris` : "MANGLER innpris for folien", mengde: `${t.folieM2.toFixed(3)} m²`, inn: t.folieM2 * s.folieInnprisM2, ut: t.folieM2 * s.folieInnprisM2 * (1 + s.paaslagFolie), type: "material" });
+  for (const [farge, m2] of Object.entries(t.folieM2PerFarge ?? {})) {
+    if (m2 <= 0) continue;
+    const kode = valg.folieKoder?.[farge] ?? farge;
+    linjer.push({ navn: `Folie over platen ${kode}`, detalj: s.folieInnprisM2 > 0 ? `${s.folieInnprisM2} kr/m² innpris, sone langs platen` : "MANGLER innpris for folien", mengde: `${m2.toFixed(3)} m²`, inn: m2 * s.folieInnprisM2, ut: m2 * s.folieInnprisM2 * (1 + s.paaslagFolie), type: "material" });
   }
   // maskintid
   const fresMin = (t.omkretsM * 1000 * p.pass / p.mmPerS / 60) * s.tomgangFaktor;

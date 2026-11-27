@@ -347,9 +347,11 @@ export async function byggFresFiler(b: FresBestilling, j: FresJobb): Promise<Fre
   for (const [n, g] of grupper.entries()) {
     const del = grupper.length > 1 ? ` del ${n + 1} av ${grupper.length}` : "";
     const p = j.plater[g[0]];
-    const folieTekst = j.modus === "folie" ? ` + folie ${b.folieKodeSarg ?? "751-010"}` : "";
+    const koder = [...new Set((p.soner ?? []).map((z) => b.folieKoder?.[z.farge] ?? (z.farge.toUpperCase() === "#FFFFFF" ? (b.folieKodeSarg ?? "751-010") : z.farge)))];
+    const folieTekst = j.modus === "folie" && koder.length ? ` + folie ${koder.join(" og ")}` : "";
     filer.push({ navn: `${navn} Fres ${plate}${folieTekst}${del} ${g.length} stk 100%.pdf`, data: await byggFresefil(j, g[0], b.plate.navn),
-      beskrivelse: `${p.plasseringer.length} elementer, ${p.brukt[0].toFixed(0)} x ${p.brukt[1].toFixed(0)} mm av platen` });
+      beskrivelse: `${p.plasseringer.length} elementer, ${p.brukt[0].toFixed(0)} x ${p.brukt[1].toFixed(0)} mm av platen` +
+        (p.soner?.length ? `. Folie før fresing: ${p.soner.map((z) => `${b.folieKoder?.[z.farge] ?? z.farge} fra ${z.x0.toFixed(0)} til ${z.x1.toFixed(0)} mm`).join(", ")}` : "") });
   }
   return filer;
 }

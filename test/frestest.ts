@@ -4,7 +4,7 @@ import { readFileSync } from "fs";
 import { planleggFres, FRES_GEO } from "../src/fres.ts";
 import { byggFresFiler } from "../src/frespdf.ts";
 import { prisFres, STD_SATSER } from "../src/frespris.ts";
-import { arealMp, buffer, diff, avstand, union } from "../src/fresgeo.ts";
+import { arealMp, buffer, diff, avstand, union, bbox } from "../src/fresgeo.ts";
 
 async function main() {
 let feil = 0;
@@ -69,6 +69,24 @@ const pf = prisFres(jf, sort, { antall: 1, fals: false }, { ...STD_SATSER, folie
 sjekk(pf.linjer.some((l) => l.navn.startsWith("Folie over platen") && l.inn > 0), "folien er med i prisen");
 const ff = await byggFresFiler({ pdf: hvit, breddeMm: 600, plate: sort, ordrenr: "999999", plateFarge: "#1d1d1b" }, jf);
 sjekk(ff.length === 1 && ff[0].navn.includes("+ folie 751-010"), `bare fresefil, med folien i navnet (${ff.map((x) => x.navn).join(" | ")})`);
+// flate farger (Informativ: sort tekst, rød prikk) paa hvit plate: innfarget folie, én sone per farge
+const d2 = await PDFDocument.create(); const p2 = d2.addPage([400, 100]);
+for (let i = 0; i < 6; i++) p2.drawRectangle({ x: 10 + i * 45, y: 10, width: 30, height: 60, color: rgb(0, 0, 0) });
+p2.drawCircle({ x: 340, y: 80, size: 12, color: rgb(0.89, 0, 0.17) });
+const inf = new Uint8Array(await d2.save());
+const hvitPl = { kode: "850500", navn: "PVC hvit 19mm", lengde: 1560, bredde: 1220, pass: 3, mmPerS: 60 };
+const ji = await planleggFres({ pdf: inf, breddeMm: 1000, plate: hvitPl, ordrenr: "999999", plateFarge: "#FFFFFF", folieKoder: { "#000000": "751-070" } });
+sjekk(ji.modus === "folie" && ji.folieFarger?.length === 2, `flate farger gir innfarget folie, to farger (${ji.modus} ${ji.folieFarger})`);
+sjekk(ji.deler.every((x) => !x.print), "ingen print");
+const soner = ji.plater.flatMap((p) => p.soner ?? []);
+sjekk(soner.length === 2 && soner[0].x1 <= soner[1].x0 + 0.01, `to soner etter hverandre langs platen (${soner.map((z) => `${z.farge} ${z.x0.toFixed(0)}-${z.x1.toFixed(0)}`).join(", ")})`);
+for (const p of ji.plater) for (const q of p.plasseringer) {
+  const z = p.soner!.find((z2) => z2.farge === ji.deler[q.del].farge)!;
+  const [x0, , x1] = bbox(q.geo);
+  sjekk(x0 >= z.x0 && x1 <= z.x1, `${ji.deler[q.del].farge} ligger i sin sone`);
+}
+const fi = await byggFresFiler({ pdf: inf, breddeMm: 1000, plate: hvitPl, ordrenr: "999999", plateFarge: "#FFFFFF", folieKoder: { "#000000": "751-070" } }, ji);
+sjekk(fi.length === 1 && /\+ folie 751-070 og #/.test(fi[0].navn), `fresefil med begge foliene i navnet (${fi[0].navn})`);
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");
 }
