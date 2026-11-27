@@ -29,7 +29,9 @@ export interface FresSatser {
   senkMmPerS: number;              // senkehastighet (loeft er raskt og regnes ikke)
   falsMmPerS: number;
   printTrapp: [number, number][];  // [fra m2, kr/m2] utpris (110100)
-  printMinM2: number;              // minstedebitering i print-kalkulatoren
+  printMinM2: number;              // utgaatt 27.11.2026 (Eirik): print prises som platekapp, se printRull
+  printRullMm?: number;            // rullbredden folien kjoepes i (3165-215: 1370)
+  printMaksMm?: number;            // printbar bredde (1300)
   printInnprisM2: number;
   folieInnprisM2: number;          // innfarget folie over platen ved sarg uten print (751-010)
   paaslagFolie: number;
@@ -71,7 +73,9 @@ export const STD_SATSER: FresSatser = {
   falsMmPerS: 45,
   // print-kalkulatoren 110100 ved 1 m2 (priskontroll 16.11.2026): raa innpris 272, utpris 653
   printTrapp: [[0, 653]],
-  printMinM2: 1,
+  printMinM2: 0,                  // Eirik 27.11.2026: ingen minstedebitering, prinsippet fra platekapp
+  printRullMm: 1370,
+  printMaksMm: 1300,
   printInnprisM2: 272,
   folieInnprisM2: 0,
   paaslagFolie: 1.5,
@@ -106,10 +110,19 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
     if (rest > 0.0005) linjer.push({ navn: `Plate${tag}, resten av bredden`, detalj: `${L} x ${p.bredde - Hb} mm`, mengde: `${rest.toFixed(3)} m²`, inn: rest * s.plateInnprisM2, ut: rest * s.plateInnprisM2 * (1 + s.paaslagRest), type: "material" });
   });
   if (t.printM2 > 0) {
-    const m2 = Math.max(t.printM2, s.printMinM2 ?? 0);
-    const trinn = [...s.printTrapp].sort((a, b) => a[0] - b[0]).filter(([fra]) => m2 >= fra).pop() ?? s.printTrapp[0];
-    const min = m2 > t.printM2 ? `, minst ${s.printMinM2} m²` : "";
-    linjer.push({ navn: "Print 3165-215", detalj: `${trinn[1]} kr/m² (110100${min})`, mengde: `${m2.toFixed(3)} m²`, inn: m2 * s.printInnprisM2, ut: m2 * trinn[1], type: "material" });
+    // samme prinsipp som platekapp (Eirik 27.11.2026): brukt lengde av rullen x brukt bredde til full pris,
+    // resten av rullbredden over samme lengde til innpris med paaslagRest. Ingen minstedebitering.
+    const R = s.printRullMm ?? 1370;
+    const trinnFor = (m2: number) => [...s.printTrapp].sort((a, b) => a[0] - b[0]).filter(([fra]) => m2 >= fra).pop() ?? s.printTrapp[0];
+    const valg = printRull(t.printRuter ?? [], s.printMaksMm ?? 1300).map((r) => {
+      const L = Math.ceil(r.lengde / 10) * 10, Hb = Math.min(R, Math.ceil(r.bredde / 10) * 10);
+      const m2 = Math.max(t.printM2, (L * Hb) / 1e6), rest = (L * (R - Hb)) / 1e6;
+      return { L, Hb, m2, rest, ut: m2 * trinnFor(m2)[1] + rest * s.printInnprisM2 * (1 + s.paaslagRest) };
+    });
+    const { L, Hb, m2, rest } = valg.length ? valg.sort((a, b) => a.ut - b.ut)[0] : { L: 0, Hb: 0, m2: t.printM2, rest: 0 };
+    const trinn = trinnFor(m2);
+    linjer.push({ navn: "Print 3165-215", detalj: `${trinn[1]} kr/m² (110100), ${L} x ${Hb} mm av rullen`, mengde: `${m2.toFixed(3)} m²`, inn: m2 * s.printInnprisM2, ut: m2 * trinn[1], type: "material" });
+    if (rest > 0.0005) linjer.push({ navn: "Print, resten av rullbredden", detalj: `${L} x ${R - Hb} mm, innpris + ${Math.round(s.paaslagRest * 100)} %`, mengde: `${rest.toFixed(3)} m²`, inn: rest * s.printInnprisM2, ut: rest * s.printInnprisM2 * (1 + s.paaslagRest), type: "material" });
     linjer.push({ navn: "Oppstart print", detalj: "270100", mengde: "1", inn: s.oppstartPrintInn, ut: s.oppstartPrintUt, type: "material" });
   }
   for (const [farge, m2] of Object.entries(t.folieM2PerFarge ?? {})) {
@@ -152,4 +165,20 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
   const innpris = linjer.reduce((a, l) => a + l.inn, 0), utpris = linjer.reduce((a, l) => a + l.ut, 0);
   const innprisOverhead = innpris * s.overhead;
   return { linjer, maskinMin, arbeidMin, arbeid, innpris, utpris, innprisOverhead, dg: utpris > 0 ? (utpris - innprisOverhead) / utpris : 0, tall: t };
+}
+
+/** legger printflatene i rader paa rullen (hylle), begge retninger, og velger kortest lengde */
+export function printRull(ruter: [number, number][], maks: number): { lengde: number; bredde: number }[] {
+  if (!ruter.length) return [];
+  const ut: { lengde: number; bredde: number }[] = [];
+  for (const tvers of [0, 1]) {
+    const r = ruter.map(([a, b]) => { const [x, y] = tvers ? [Math.max(a, b), Math.min(a, b)] : [Math.min(a, b), Math.max(a, b)]; return x > maks ? [y, x] : [x, y]; }).sort((p, q) => q[1] - p[1]);
+    let lengde = 0, bredde = 0, rad = 0, radL = 0;
+    for (const [x, y] of r) {
+      if (rad + x > maks && rad > 0) { lengde += radL; bredde = Math.max(bredde, rad); rad = 0; radL = 0; }
+      rad += x; radL = Math.max(radL, y);
+    }
+    ut.push({ lengde: lengde + radL, bredde: Math.max(bredde, rad) });
+  }
+  return ut;
 }

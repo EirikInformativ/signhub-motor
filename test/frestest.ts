@@ -5,7 +5,7 @@ import { planleggFres, FRES_GEO } from "../src/fres.ts";
 import { byggFresFiler as byggAlle } from "../src/frespdf.ts";
 // produksjonsfilene; korrektur og produksjonsskisse proeves for seg nederst
 const byggFresFiler = async (...a: Parameters<typeof byggAlle>) => (await byggAlle(...a)).filter((f) => !/_Korrektur_|_Produksjonsskisse_/.test(f.navn));
-import { prisFres, STD_SATSER } from "../src/frespris.ts";
+import { prisFres, STD_SATSER, printRull } from "../src/frespris.ts";
 import { arealMp, buffer, diff, avstand, union, bbox } from "../src/fresgeo.ts";
 
 async function main() {
@@ -278,6 +278,14 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
     }
   }
   sjekk(ok && min >= FRES_GEO.folieSikker - 0.5, `foliefeltet dekker de røde med minst 5 mm, nærmeste hvite er ${min.toFixed(1)} mm unna`);
+}
+// print som platekapp (Eirik 27.11.2026): ingen minstedebitering, brukt lengde x brukt bredde
+{
+  const r = printRull([[640, 410]], 1300);
+  sjekk(r.some((x) => x.lengde === 410 && x.bredde === 640) && r.some((x) => x.lengde === 640 && x.bredde === 410), `ett skilt: begge retninger proeves (${JSON.stringify(r)})`);
+  const r4 = printRull(Array.from({ length: 4 }, () => [640, 410] as [number, number]), 1300);
+  sjekk(r4.some((x) => x.bredde <= 1300 && x.lengde === 820), `fire skilt: to og to i bredden, 820 mm lengde (${JSON.stringify(r4)})`);
+  sjekk(STD_SATSER.printMinM2 === 0, "ingen minstedebitering paa print");
 }
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");

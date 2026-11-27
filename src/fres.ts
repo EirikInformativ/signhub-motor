@@ -1080,6 +1080,10 @@ export function fresTall(j: FresJobb, antall: number) {
   const printAreal = j.modus === "plateprint"
     ? j.plater.reduce((s2, p) => s2 + (p.thru ? (p.thru[2] - p.thru[0]) * (p.thru[3] - p.thru[1]) : 0), 0)
     : j.thru ? (j.thru[2] - j.thru[0]) * (j.thru[3] - j.thru[1]) * antall : 0;
+  // printflatene (thru-rektanglene) slik de legges paa rullen
+  const printRuter: [number, number][] = j.modus === "plateprint"
+    ? j.plater.filter((p) => p.thru).map((p) => [p.thru![2] - p.thru![0], p.thru![3] - p.thru![1]] as [number, number])
+    : j.thru ? Array.from({ length: antall }, () => [j.thru![2] - j.thru![0], j.thru![3] - j.thru![1]] as [number, number]) : [];
   // folie per farge: sonens lengde over brukt hoeyde paa platen
   const folie: Record<string, number> = {};
   for (const p of j.plater) for (const z of p.soner ?? []) folie[z.farge] = (folie[z.farge] ?? 0) + (z.x1 - z.x0) * (z.y1 - z.y0) / 1e6;
@@ -1090,7 +1094,7 @@ export function fresTall(j: FresJobb, antall: number) {
     arealM2: areal / 1e6, objekter, oa: omkrets / 10 / (areal / 100),
     baner, utvBaner,
     kappM: j.plater.reduce((s2, p) => s2 + (p.kapp ? (p.kapp.y1 - p.kapp.y0) / 1000 : 0), 0), kappBaner: j.plater.filter((p) => p.kapp).length,
-    printM2: printAreal / 1e6, folieM2: folieAreal / 1e6, folieM2PerFarge: folie, feltM2: feltAreal / 1e6,
+    printM2: printAreal / 1e6, printRuter, folieM2: folieAreal / 1e6, folieM2PerFarge: folie, feltM2: feltAreal / 1e6,
     plater: j.plater.map((p) => ({ lengde: p.brukt[0], hoyde: p.brukt[1], elementer: p.plasseringer.length })),
   };
 }
