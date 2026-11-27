@@ -87,6 +87,11 @@ for (const p of ji.plater) for (const q of p.plasseringer) {
 }
 const fi = await byggFresFiler({ pdf: inf, breddeMm: 1000, plate: hvitPl, ordrenr: "999999", plateFarge: "#FFFFFF", folieKoder: { "#000000": "751-070" } }, ji);
 sjekk(fi.length === 1 && /\+ folie 751-070 og #/.test(fi[0].navn), `fresefil med begge foliene i navnet (${fi[0].navn})`);
+// valgt i skjemaet: print paa flate farger, og folie paa gradientlogoen
+const jp = await planleggFres({ pdf: inf, breddeMm: 1000, plate: hvitPl, ordrenr: "999999", plateFarge: "#FFFFFF", overflate: "print" });
+sjekk(jp.modus === "gruppe" && jp.deler.every((x) => x.print), `print valgt gir print også på flate farger (${jp.modus})`);
+const jg = await planleggFres({ ...b, plateFarge: "#FFFFFF", overflate: "folie" });
+sjekk(jg.modus === "folie" && jg.deler.every((x) => !x.print) && jg.advarsler.some((a) => a.includes("gradienter")), `folie valgt på gradientlogo gir folie med advarsel (${jg.modus})`);
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");
 }

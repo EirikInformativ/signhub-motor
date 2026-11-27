@@ -50,6 +50,8 @@ export interface FresBestilling {
   folieKodeSarg?: string;
   /** foliekode per farge (hex) for innfarget folie over platen */
   folieKoder?: Record<string, string>;
+  /** valgt i skjemaet: print (3165-215), innfarget folie (751) eller ingen. Uten valg avgjør motoren selv. */
+  overflate?: "print" | "folie" | "ingen";
   /** rekkefolger aa proeve i utlegget (flere gir tettere, tar lengre tid) */
   forsok?: number;
 }
@@ -60,6 +62,8 @@ export interface Del {
   print: boolean;
   /** fargen som dekker mest av delen i logoen (hex), til kontroll mot platens farge */
   farge: string;
+  /** har farge i logoen (ikke bare hvit) */
+  farget: boolean;
   areal: number; omkrets: number; objekter: number; hull: number;
 }
 export interface Plassering { del: number; kopi: number; vinkel: number; dx: number; dy: number; geo: MultiPoly; }
@@ -133,7 +137,7 @@ export async function lesDeler(pdf: Uint8Array, breddeMm: number) {
     // print bare der folie ikke holder: gradienter, eller flere farger i samme element (Eirik 27.11.2026)
     const trengerPrint = f > 0.01 * a && (gradient || antFarger > 1);
     deler.push({
-      id: i, navn: `D${i + 1}`, geo: forenkle(mp, 0.03), print: trengerPrint, farge,
+      id: i, navn: `D${i + 1}`, geo: forenkle(mp, 0.03), print: trengerPrint, farge, farget: f > 0.01 * a,
       areal: a, omkrets: omkretsMp(mp), objekter: 1, hull: poly.length - 1,
     });
   });
@@ -491,7 +495,16 @@ export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
     const h = (x: string) => [1, 3, 5].map((i) => parseInt(x.slice(i, i + 2), 16));
     const p = h(a), q = h(c); return Math.max(...p.map((v, i) => Math.abs(v - q[i]))) < 60;
   };
-  const avvik = b.plateFarge ? L.deler.filter((d) => !d.print && !lik(d.farge, b.plateFarge!)) : [];
+  if (b.overflate === "print") for (const d of L.deler) d.print = d.farget;
+  if (b.overflate === "folie" || b.overflate === "ingen") {
+    if (b.overflate === "folie" && L.gradient) adv.push("Logoen har gradienter. Innfarget folie gir én flat farge per element (fargen som dekker mest).");
+    for (const d of L.deler) d.print = false;
+  }
+  const avvik = b.plateFarge && b.overflate !== "ingen" ? L.deler.filter((d) => !d.print && !lik(d.farge, b.plateFarge!)) : [];
+  if (b.overflate === "ingen" && b.plateFarge) {
+    const feil = L.deler.filter((d) => !lik(d.farge, b.plateFarge!));
+    if (feil.length) adv.push(`${feil.length} element${feil.length > 1 ? "er" : ""} har en annen farge i logoen enn platen, men verken print eller folie er valgt. De får platens farge.`);
+  }
   let modus: FresJobb["modus"] = "gruppe";
   let folieFarge: string | undefined, folieFarger: string[] | undefined;
   if (avvik.length && L.deler.some((d) => d.print)) {
