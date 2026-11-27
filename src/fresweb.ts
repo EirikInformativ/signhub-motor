@@ -2,3 +2,4 @@
 export { planleggFres, fresTall, lesDeler, FRES_GEO } from "./fres.ts";
 export { byggFresFiler } from "./frespdf.ts";
 export { prisFres, STD_SATSER } from "./frespris.ts";
+export { inniMp, bbox } from "./fresgeo.ts";

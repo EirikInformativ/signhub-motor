@@ -527,8 +527,8 @@ export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
     // valgt i skjemaet, farge for farge (Eirik 27.11.2026: sort kan printes mens rødt skjæres)
     if (L.gradient && Object.values(fargeValg).includes("folie")) adv.push("Logoen har gradienter. Innfarget folie gir én flat farge per element (fargen som dekker mest).");
     for (const d of L.deler) {
-      let v = fargeValg[d.farge] ?? (d.farget ? "print" : "ingen");
-      if (d.flerfarget && d.farget && v !== "print") { adv.push(`Et element har flere farger (mest ${d.farge}) og printes, selv om ${v === "folie" ? "innfarget folie" : "ingen"} er valgt for fargen.`); v = "print"; }
+      const v = fargeValg[d.farge] ?? (d.farget ? "print" : "ingen");
+      if (d.flerfarget && v === "folie") adv.push(`Et element har flere farger og skjæres i én innfarget folie (fargen som dekker mest, ${d.farge}).`);
       d.print = v === "print";
       if (v === "folie") folieDeler.push(d);
     }

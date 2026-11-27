@@ -91,7 +91,7 @@ sjekk(fi.length === 1 && /\+ folie 751-070 og #/.test(fi[0].navn), `fresefil med
 const jp = await planleggFres({ pdf: inf, breddeMm: 1000, plate: hvitPl, ordrenr: "999999", plateFarge: "#FFFFFF", overflate: "print" });
 sjekk(jp.modus === "gruppe" && jp.deler.every((x) => x.print), `print valgt gir print også på flate farger (${jp.modus})`);
 const jg = await planleggFres({ ...b, plateFarge: "#FFFFFF", overflate: "folie" });
-sjekk(jg.advarsler.some((a) => a.includes("flere farger")) && jg.deler.filter((x) => x.print).length === 1, `folie valgt på ikonet med flere farger: ikonet printes likevel, med melding (${jg.modus})`);
+sjekk(jg.modus === "folie" && jg.deler.every((x) => !x.print) && jg.advarsler.some((a) => a.includes("flere farger")), `folie valgt på ikonet med flere farger: folie, med melding (${jg.modus})`);
 // sort printes, rødt skjæres (Eirik 27.11.2026)
 const jm = await planleggFres({ pdf: inf, breddeMm: 1000, plate: hvitPl, ordrenr: "999999", plateFarge: "#FFFFFF", fargeValg: { "#000000": "print", "#E3002B": "folie" }, folieKoder: { "#E3002B": "751-031" } });
 sjekk(jm.deler.filter((x) => x.farge === "#000000").every((x) => x.print) && jm.deler.filter((x) => x.farge === "#E3002B").every((x) => !x.print), "sort print, rødt ikke print");
