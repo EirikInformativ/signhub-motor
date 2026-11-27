@@ -6,7 +6,7 @@ import { byggFresFiler as byggAlle } from "../src/frespdf.ts";
 // produksjonsfilene; korrektur og produksjonsskisse proeves for seg nederst
 const byggFresFiler = async (...a: Parameters<typeof byggAlle>) => (await byggAlle(...a)).filter((f) => !/_Korrektur_|_Produksjonsskisse_/.test(f.navn));
 import { prisFres, STD_SATSER, printRull } from "../src/frespris.ts";
-import { somPlateskilt, artboard, strekk, planleggSkilt } from "../src/fresskilt.ts";
+import { somPlateskilt, artboard, strekk, planleggSkilt, delPlan } from "../src/fresskilt.ts";
 import { PDFDocument as PD, rgb as RGB } from "pdf-lib";
 import { arealMp, buffer, diff, avstand, union, bbox } from "../src/fresgeo.ts";
 
@@ -366,6 +366,35 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
   sjekk(prA.arbeid.some((a) => /Bukking/.test(a.navn)), "bukking er priset");
   let feilet = false; try { await kj(P3, { bukk: { antall: 1, akse: "topp-bunn", mm: 25 } }); } catch { feilet = true; }
   sjekk(feilet, "bukk på PVC avvises (bare aluminium)");
+}
+// delt plateskilt og klipp (Eirik 27.11.2026): 3000 x 1000 = 2000 + 1000, 3000 x 300 = 1500 + 1500
+{
+  const mm = 72 / 25.4;
+  const lagR = async (w: number, h: number) => { const d = await PD.create(); const p = d.addPage([w * mm, h * mm]); p.drawRectangle({ x: 0, y: 0, width: w * mm, height: h * mm, color: RGB(0.2, 0.3, 0.8) }); return somPlateskilt(await d.save()); };
+  const VB = { kode: "851500", navn: "Vikubond hvit 3mm", lengde: 2000, bredde: 1000, pass: 1, mmPerS: 70 };
+  sjekk(JSON.stringify(delPlan(3000, 1000, 2000, 1000)) === JSON.stringify({ xs: [2000, 1000], ys: [1000] }), "delPlan 3000 x 1000: 2000 + 1000");
+  sjekk(JSON.stringify(delPlan(3000, 300, 2000, 1000)) === JSON.stringify({ xs: [1500, 1500], ys: [300] }), "delPlan 3000 x 300: 1500 + 1500");
+  sjekk(JSON.stringify(delPlan(1000, 3000, 2000, 1000)) === JSON.stringify({ xs: [1000], ys: [2000, 1000] }), `delPlan på høykant deler i høyden (${JSON.stringify(delPlan(1000, 3000, 2000, 1000))})`);
+  sjekk(delPlan(2000, 1000, 2000, 1000) === null && delPlan(1500, 300, 2000, 1000) === null, "delPlan: får plass, ingen deling");
+  const vei = async (w: number, h: number, n: number, f?: any) => planleggSkilt({ pdf: await lagR(w, h), breddeMm: w, plate: VB, ordrenr: "999999", produkt: "Skilt", antall: n, plateFarge: "#FFFFFF", plateskilt: true, delValg: { 0: "print" }, skiltForm: f } as any);
+  const j1 = await vei(3000, 1000, 10);
+  sjekk(!!j1.delt && j1.delt.deler.length === 2 && j1.plater.length === 15, `3000 x 1000, 10 stk: 2 deler og 15 plater (${j1.plater.length})`);
+  sjekk(j1.delt!.deler[0].j.vei === "helplate" && !j1.delt!.deler[0].j.klipp && !!j1.delt!.deler[1].j.klipp, "del A hel plate, del B klippes");
+  const pr1 = prisFres(j1, VB, { antall: 10, fals: false });
+  sjekk(pr1.linjer.filter((l) => /Oppstart print/.test(l.navn)).length === 1 && pr1.arbeid.filter((a) => /Avslutning/.test(a.navn)).length === 1, "oppstart print og avslutning bare én gang");
+  sjekk(pr1.arbeid.some((a) => /Klipping/.test(a.navn)) && pr1.utpris > 0, "klippingen er priset");
+  const f1 = await byggAlle({ pdf: await lagR(3000, 1000), breddeMm: 3000, plate: VB, ordrenr: "999999", produkt: "Skilt", antall: 10, plateskilt: true, delValg: { 0: "print" } } as any, j1);
+  sjekk(f1.filter((f) => /Print\+thru/.test(f.navn)).length === 2 && f1.filter((f) => /_Korrektur_/.test(f.navn)).length === 1, `én printfil per del og én korrektur (${f1.map((f) => f.navn).join(" | ")})`);
+  const j2 = await vei(3000, 300, 4, { radius: 20 });
+  sjekk(j2.delt!.deler.every((x) => x.j.vei === "fres"), "3000 x 300 i Vikubond: begge delene freses");
+  const hj = j2.delt!.deler.map((x) => x.b.skiltForm!.hjorner!.join(","));
+  sjekk(hj[0] === "false,false,true,true" && hj[1] === "true,true,false,false", `bare ytterhjørnene rundes (${hj.join(" / ")})`);
+  const j3 = await vei(1000, 1000, 3);
+  sjekk(j3.vei === "helplate" && j3.klipp?.kutt === 2 && j3.plater.length === 2, `1000 x 1000 i Vikubond: klippes, 2 plater (${j3.vei}, ${j3.klipp?.kutt} kutt)`);
+  const j4 = await vei(1000, 1000, 1, { radius: 20 });
+  sjekk(j4.advarsler.some((a) => /Hjørnene blir rette/.test(a)), "avrunding på klippet skilt meldes");
+  let bf = false; try { await planleggSkilt({ pdf: await lagR(3000, 1000), breddeMm: 3000, plate: { ...VB, kode: "851100", navn: "Aluminium hvit 2mm" }, ordrenr: "1", produkt: "Skilt", antall: 1, plateskilt: true, delValg: { 0: "print" }, skiltForm: { bukk: { antall: 1, akse: "topp-bunn", mm: 25 } } } as any); } catch (e: any) { bf = /delte skilt/.test(e.message); }
+  sjekk(bf, "bukk på delt skilt avvises med forklaring");
 }
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");

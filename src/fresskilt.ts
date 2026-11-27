@@ -73,7 +73,7 @@ export async function strekk(pdf: Uint8Array, fy: number): Promise<Uint8Array> {
 /* ------------------------------------------------------------------ */
 /* Tre veier for plateskilt (Eirik 27.11.2026)                           */
 /* ------------------------------------------------------------------ */
-import { lesDeler, lesFor, formSkilt, regmerker, planleggFres, type FresBestilling, type FresJobb, type Del, type Plassering, type PlateUtlegg } from "./fres.ts";
+import { lesDeler, lesFor, formSkilt, regmerker, planleggFres, FRES_GEO, type FresBestilling, type FresJobb, type Del, type Plassering, type PlateUtlegg } from "./fres.ts";
 import { arealMp, bbox, buffer, type Pt } from "./fresgeo.ts";
 import type { MultiPoly } from "./pdfbaner.ts";
 
@@ -126,6 +126,136 @@ export function kniv(d: Del, tykkelse: number): { ok: boolean; grunn?: string } 
 
 export type Vei = "fres" | "summa" | "helplate";
 
+/** Delt plateskilt og klipp (Eirik 27.11.2026). */
+export const DEL_GEO = {
+  fresMargMm: 25,     // fres og Summa trenger saa mye plate rundt skiltet (regmerker, platekant)
+  restMinMm: 300,     // full bredde: hele plater + resten, men en rest under dette gir like store deler i stedet (ANSLAG, Eirik avgjoer)
+};
+
+/** Faar skiltet plass paa fres eller Summa (med regmerker og platekant)? */
+const fresPasser = (w: number, h: number, Lp: number, Bp: number) => { const m = 2 * DEL_GEO.fresMargMm; return (w + m <= Lp && h + m <= Bp) || (h + m <= Lp && w + m <= Bp); };
+
+/** Deler én akse: dim mm paa en plate med mål P. full: den andre aksen fyller platen, saa hele plater + rest. */
+function delAkse(dim: number, P: number, full: boolean): number[] {
+  const tol = SKILT_GEO.helPlateTolMm;
+  if (dim <= P + tol) return [dim];
+  const k = Math.floor((dim + tol) / P), rest = dim - k * P;
+  if (Math.abs(rest) <= tol * k) return Array(k).fill(dim / k);
+  if (full && rest >= DEL_GEO.restMinMm) return [...Array(k).fill(P), rest];
+  const n = Math.ceil(dim / P);
+  return Array(n).fill(dim / n);
+}
+
+/**
+ * Hvordan et skilt som er større enn platen deles (Eirik 27.11.2026): 3000 x 1000 paa 2000 x 1000 blir 2000 + 1000
+ * (hel plate og en plate klippet paa midten), 3000 x 300 blir 1500 + 1500 (skjoet midt paa). Regelen: fyller skiltet
+ * platen i den ene retningen, brukes hele plater og resten; ellers like store deler. Begge retninger proeves, og den
+ * med faerrest deler vinner. null = skiltet faar plass paa én plate.
+ */
+export function delPlan(W: number, H: number, Lp: number, Bp: number): { xs: number[]; ys: number[] } | null {
+  const tol = SKILT_GEO.helPlateTolMm;
+  if ((W <= Lp + tol && H <= Bp + tol) || (W <= Bp + tol && H <= Lp + tol)) return null;
+  const kand: { xs: number[]; ys: number[]; n: number; lang: boolean }[] = [];
+  for (const xLangs of [true, false]) {
+    const [Px, Py] = xLangs ? [Lp, Bp] : [Bp, Lp];
+    const ys0 = delAkse(H, Py, false);
+    const yFull = ys0.every((v) => Math.abs(v - Py) <= tol);
+    const xs = delAkse(W, Px, yFull);
+    const xFull = xs.every((v) => Math.abs(v - Px) <= tol);
+    const ys = xFull ? delAkse(H, Py, true) : ys0;
+    kand.push({ xs, ys, n: xs.length * ys.length, lang: xLangs === W >= H });
+  }
+  kand.sort((a, b) => a.n - b.n || Number(b.lang) - Number(a.lang));
+  return { xs: kand[0].xs, ys: kand[0].ys };
+}
+
+/** Lager PDF-en for én del: siden beskjæres til delen (mm fra nedre venstre hjoerne av skiltet). */
+async function beskjaer(pdf: Uint8Array, r: [number, number, number, number], breddeMm: number): Promise<Uint8Array> {
+  const a = await artboard(pdf);
+  const k = a.b / breddeMm;   // pt per mm
+  const doc = await PDFDocument.load(pdf, { ignoreEncryption: true, updateMetadata: false });
+  const p = doc.getPage(0);
+  const x = a.x + r[0] * k, y = a.y + r[1] * k, bb = (r[2] - r[0]) * k, hh = (r[3] - r[1]) * k;
+  p.setMediaBox(x, y, bb, hh); p.setCropBox(x, y, bb, hh); p.setTrimBox(x, y, bb, hh);
+  for (const n of ["ArtBox", "BleedBox"]) p.node.delete(PDFName.of(n));
+  return somPlateskilt(await doc.save({ useObjectStreams: false }));
+}
+
+const BOKST = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+/** Delt plateskilt: hver del planlegges for seg (hel plate, klipp, Summa eller fres), og jobben settes sammen. */
+async function planleggDelt(b: FresBestilling, L: Awaited<ReturnType<typeof lesDeler>>, W: number, H: number, plan: { xs: number[]; ys: number[] }): Promise<FresJobb> {
+  if (b.skiltForm?.bukk) throw new Error(`Skiltet er større enn platen (${b.plate.lengde} x ${b.plate.bredde} mm) og må deles. Bukking går ikke på delte skilt: ta bort bukkingen.`);
+  const xk = [0]; for (const v of plan.xs) xk.push(xk[xk.length - 1] + v);
+  const yk = [0]; for (const v of plan.ys) yk.push(yk[yk.length - 1] + v);
+  const e = 0.5;
+  const deler: NonNullable<FresJobb["delt"]>["deler"] = [];
+  let n = 0;
+  // lesekretsen: oeverst til venstre foerst
+  for (let iy = plan.ys.length - 1; iy >= 0; iy--) for (let ix = 0; ix < plan.xs.length; ix++) {
+    const r: [number, number, number, number] = [xk[ix], yk[iy], xk[ix + 1], yk[iy + 1]];
+    const navn = plan.xs.length * plan.ys.length > 26 ? String(n + 1) : BOKST[n];
+    n++;
+    const f = b.skiltForm;
+    const yttre = (x: number, y: number) => (Math.abs(x) < e || Math.abs(x - W) < e) && (Math.abs(y) < e || Math.abs(y - H) < e);
+    const form = f ? { ...f, bukk: undefined, hjorner: [yttre(r[2], r[1]), yttre(r[2], r[3]), yttre(r[0], r[3]), yttre(r[0], r[1])] as [boolean, boolean, boolean, boolean] } : undefined;
+    const pw = r[2] - r[0], ph = r[3] - r[1];
+    const sb: FresBestilling = { ...b, pdf: await beskjaer(b.pdf, r, b.breddeMm), breddeMm: pw, produkt: `${b.produkt ?? "Skilt"} del ${navn}`, skiltForm: form };
+    const sj = await planleggSkilt(sb);
+    deler.push({ navn, mm: [pw, ph], b: sb, j: sj });
+  }
+  // samlet visning: delene og platene etter hverandre, med egne id-er
+  const alleDeler: Del[] = [], plater: PlateUtlegg[] = [], adv: string[] = [];
+  deler.forEach((x, i) => {
+    const off = (i + 1) * 1000;
+    for (const d of x.j.deler) alleDeler.push({ ...d, id: d.id + off, opphav: d.opphav != null ? d.opphav + off : undefined } as Del);
+    for (const p of x.j.plater) plater.push({ ...p, plasseringer: p.plasseringer.map((q) => (q.del >= 0 ? { ...q, del: q.del + off } : q)) });
+    for (const a of x.j.advarsler) adv.push(`Del ${x.navn}: ${a}`);
+  });
+  const mm = (v: number) => Math.round(v);
+  const like = deler.every((x) => mm(x.mm[0]) === mm(deler[0].mm[0]) && mm(x.mm[1]) === mm(deler[0].mm[1]));
+  const tekst = `Skiltet (${mm(W)} x ${mm(H)} mm) er større enn platen (${b.plate.lengde} x ${b.plate.bredde} mm) og lages i ${deler.length} deler som monteres kant i kant: ` +
+    deler.map((x) => `${x.navn} ${mm(x.mm[0])} x ${mm(x.mm[1])} mm (${x.j.vei === "fres" ? "fres" : x.j.vei === "summa" ? "Summa" : x.j.klipp ? "klippes" : "hel plate"})`).join(", ") +
+    `.${like ? "" : " Hele plater der skiltet fyller platen, resten klippes."} Printen lages per del med 2 mm utfallende, så skjøten treffer.`;
+  const veier = [...new Set(deler.map((x) => x.j.vei))];
+  return {
+    modus: "gruppe", k: L.k, X0: L.X0, Y0: L.Y0, deler: alleDeler, gruppe: null, merkerLokalt: [], thru: null, plater, advarsler: adv,
+    maal: { breddeMm: W, hoydeMm: H }, vei: veier.length === 1 ? veier[0] : "fres", veiTekst: tekst, skiltForm: b.skiltForm,
+    delt: { tekst, kutt: plan, deler },
+  } as FresJobb;
+}
+
+/** Hel plate kappet til skiltets mål (Eirik 27.11.2026): skiltet deler et mål med platen, eller er for stort til
+ *  fres og Summa. Delene ligger kant i kant paa platen, og platen klippes for hånd. */
+function lagKlipp(b: FresBestilling, L: Awaited<ReturnType<typeof lesDeler>>, d: Del, antall: number, tekst: string): FresJobb {
+  const j = lagJobb(b, L, d, "helplate", tekst, 1);
+  const tol = SKILT_GEO.helPlateTolMm, Lp = b.plate.lengde, Bp = b.plate.bredde;
+  const [x0, y0, x1, y1] = bbox(d.geo), w = x1 - x0, h = y1 - y0;
+  const v = [[w, h, false], [h, w, true]].map(([a, c, snu]) => ({ a: a as number, c: c as number, snu: snu as boolean, nx: Math.floor((Lp + tol) / (a as number)), ny: Math.floor((Bp + tol) / (c as number)) }))
+    .filter((o) => o.nx >= 1 && o.ny >= 1).sort((p, q) => q.nx * q.ny - p.nx * p.ny)[0];
+  if (!v) throw new Error(`Skiltet får ikke plass på platen (${Lp} x ${Bp} mm).`);
+  const per = v.nx * v.ny, plater: PlateUtlegg[] = [];
+  let igjen = antall, kopi = 0, kutt = 0, kuttM = 0;
+  while (igjen > 0) {
+    const m = Math.min(igjen, per), pl: Plassering[] = [];
+    for (let i = 0; i < m; i++) {
+      const ix = Math.floor(i / v.ny), iy = i % v.ny, ox = ix * v.a, oy = iy * v.c;
+      const geo: MultiPoly = d.geo.map((pg) => pg.map((r) => r.map(([x, y]) => (v.snu ? [ox + (y - y0), oy + (x1 - x)] : [ox + (x - x0), oy + (y - y0)]) as Pt)));
+      pl.push({ del: d.id, kopi: kopi++, vinkel: v.snu ? -90 : 0, dx: 0, dy: 0, geo });
+    }
+    const kol = Math.ceil(m / v.ny), rader = Math.min(m, v.ny);
+    const ux = Math.min(Lp, kol * v.a), uy = Math.min(Bp, rader * v.c);
+    // klipp paa tvers foerst (hele bredden), saa paa langs over den brukte lengden
+    const tvers = ux < Lp - tol ? kol : kol - 1, langs = uy < Bp - tol ? rader : rader - 1;
+    kutt += tvers + langs * kol; kuttM += (tvers * Bp + langs * ux) / 1000;
+    const p: PlateUtlegg = { plasseringer: pl, merker: [], brukt: [ux, uy] };
+    if (Bp - uy >= FRES_GEO.restBrukMm) p.kappL = { y: uy, x0: 0, x1: ux };
+    plater.push(p);
+    igjen -= m;
+  }
+  return { ...j, plater, klipp: { kutt, kuttM } };
+}
+
 /** Velger vei for et plateskilt og lager jobben. Fres gaar gjennom fresemotoren som foer. */
 export async function planleggSkilt(b: FresBestilling): Promise<FresJobb> {
   const plateKode = b.plate.kode, km = KNIV[plateKode];
@@ -134,15 +264,28 @@ export async function planleggSkilt(b: FresBestilling): Promise<FresJobb> {
   // uten hull: paa Summa bores hullene for haand ved borremerkene, saa de skal ikke paavirke valget av vei
   const L = await lesFor(b, false);
   const d = L.deler.length === 1 ? L.deler[0] : null;
-  const borr = d && b.skiltForm?.hull ? formSkilt(d, b.skiltForm, false).hull : [];
-  const medForm = (j: FresJobb): FresJobb => ({ ...j, skiltForm: b.skiltForm, borr: j.vei === "fres" ? undefined : (borr.length ? borr : undefined) });
   const antall = Math.max(1, b.antall ?? 1);
   const [x0, y0, x1, y1] = d ? bbox(d.geo) : [0, 0, 0, 0];
   const w = x1 - x0, h = y1 - y0;
-  const tol = SKILT_GEO.helPlateTolMm;
-  const rekt = d && d.geo[0].length === 1 && arealMp(d.geo) >= 0.999 * w * h;
-  const helPlate = !km?.magnet && rekt && ((Math.abs(w - b.plate.lengde) <= tol && Math.abs(h - b.plate.bredde) <= tol) || (Math.abs(w - b.plate.bredde) <= tol && Math.abs(h - b.plate.lengde) <= tol));
-  if (d && helPlate) return medForm(lagJobb(b, L, d, "helplate", `Skiltet har platens format (${b.plate.lengde} x ${b.plate.bredde} mm): ingen fres og ingen kniv. Folien printes, legges på og renskjæres.`, antall));
+  const tol = SKILT_GEO.helPlateTolMm, Lp = b.plate.lengde, Bp = b.plate.bredde;
+  // rektangelet uten avrunding: artboardet er skiltet
+  const raa = d ? await lesDeler(b.pdf, b.breddeMm) : null;
+  const r0 = raa && raa.deler.length === 1 ? raa.deler[0] : null;
+  const rekt = !!r0 && r0.geo.length === 1 && r0.geo[0].length === 1 && arealMp(r0.geo) >= 0.999 * w * h;
+  // stoerre enn platen: delt skilt (Eirik 27.11.2026)
+  if (d && rekt && !km?.magnet) { const plan = delPlan(w, h, Lp, Bp); if (plan) return planleggDelt(b, L, w, h, plan); }
+  const helPlate = !km?.magnet && rekt && ((Math.abs(w - Lp) <= tol && Math.abs(h - Bp) <= tol) || (Math.abs(w - Bp) <= tol && Math.abs(h - Lp) <= tol));
+  // for stort til fres og Summa, men faar plass: platen klippes (ingen avrunding, delen gaar ikke innom fresen)
+  const klipp = !helPlate && !km?.magnet && rekt && !fresPasser(w, h, Lp, Bp);
+  const rett = (helPlate || klipp) && b.skiltForm?.radius && (b.skiltForm.hjorner ?? [true, true, true, true]).some(Boolean);
+  const bf: FresBestilling = rett ? { ...b, skiltForm: { ...b.skiltForm!, radius: 0 } } : b;
+  const Lr = rett ? await lesFor(bf, false) : L;
+  const dr = rett ? Lr.deler[0] : d;
+  const borr = dr && bf.skiltForm?.hull ? formSkilt(dr, bf.skiltForm, false).hull : [];
+  const medForm = (j: FresJobb): FresJobb => ({ ...j, skiltForm: bf.skiltForm, borr: j.vei === "fres" ? undefined : (borr.length ? borr : undefined),
+    advarsler: rett ? [...j.advarsler, "Hjørnene blir rette: skiltet går ikke innom fresen (for stort med regmerker), og avrunding gjøres bare på fres."] : j.advarsler });
+  if (dr && helPlate) return medForm(lagJobb(bf, Lr, dr, "helplate", `Skiltet har platens format (${Lp} x ${Bp} mm): ingen fres og ingen kniv. Folien printes, legges på og renskjæres.`, antall));
+  if (dr && klipp) return medForm(lagKlipp(bf, Lr, dr, antall, `Skiltet er for stort til ${km ? "Summa" : "fres"} med regmerker, men deler mål med platen (${Lp} x ${Bp} mm): platen ${km ? "kappes med kniv" : "klippes"} til ${Math.round(w)} x ${Math.round(h)} mm. Folien printes, legges på og renskjæres.`));
   if (km) {
     if (!d) {
       if (km.magnet) throw new Error("Magnetskilt må være én flate (artboardet) for å skjæres på kniv.");

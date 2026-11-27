@@ -99,6 +99,7 @@ export async function byggKorrektur(b: FresBestilling, j: FresJobb): Promise<Uin
   const rader: [string, string][] = [["Ordrenr.", b.ordrenr], ["Format", `${B} x ${H} mm`], ["Antall", `${Math.max(1, b.antall ?? 1)} stk`],
     ["Spesifikasjon", `${b.plate.navn}, ${F.overflate}`]];
   if (b.fals) rader.push(["Utførelse", "Fals rundt ytterkanten"]);
+  if (j.delt) rader.push(["Utførelse", `Delt i ${j.delt.deler.length} deler som monteres kant i kant: ${j.delt.deler.map((x) => `${x.navn} ${Math.round(x.mm[0])} x ${Math.round(x.mm[1])} mm`).join(", ")}`]);
   rader.push(["Dato", dato()]);
   let y = 112;
   for (const [k, v] of rader) { T(t, LM, y, k, "bold", 9.5); for (const l of brytLinje(t.reg, v, 9.5, RM - LM - 74)) { T(t, LM + 74, y, l, "reg", 9.5); y += 13; } y += 2; }
@@ -107,6 +108,14 @@ export async function byggKorrektur(b: FresBestilling, j: FresJobb): Promise<Uin
   const s = en ? MM : Math.min(DW / B, HB / H);
   const w = B * s, h = H * s, x0 = 595.276 / 2 - w / 2;
   await tegnLogo(t, doc, b, F, x0, TOPY, s);
+  // delt skilt: skjoetene stiplet, med delenes navn
+  if (j.delt?.kutt) {
+    let X = 0; for (const v of j.delt.kutt.xs.slice(0, -1)) { X += v; Lj(t, [x0 + X * s, TOPY], [x0 + X * s, TOPY + h], 0.8, RED, [4, 3]); }
+    let Y = 0; for (const v of j.delt.kutt.ys.slice(0, -1)) { Y += v; Lj(t, [x0, TOPY + h - Y * s], [x0 + w, TOPY + h - Y * s], 0.8, RED, [4, 3]); }
+    let n = 0; const ys = j.delt.kutt.ys, xs = j.delt.kutt.xs;
+    for (let iy = ys.length - 1; iy >= 0; iy--) { const yt = ys.slice(0, iy + 1).reduce((a, c) => a + c, 0); let xa = 0;
+      for (const xv of xs) { const nv = j.delt.deler[n++]?.navn ?? ""; T(t, x0 + (xa + xv / 2) * s, TOPY + h - (yt - ys[iy] / 2) * s + 4, nv, "bold", 12, RED, "c"); xa += xv; } }
+  }
   const g = 12;
   Lj(t, [x0, TOPY - 4], [x0, TOPY - g - 4], 0.3, GREY); Lj(t, [x0 + w, TOPY - 4], [x0 + w, TOPY - g - 4], 0.3, GREY);
   Lj(t, [x0 + w + 4, TOPY], [x0 + w + g + 4, TOPY], 0.3, GREY); Lj(t, [x0 + w + 4, TOPY + h], [x0 + w + g + 4, TOPY + h], 0.3, GREY);
@@ -125,6 +134,7 @@ export function feltTekst(z: { x0: number; y0: number; x1: number; y1: number },
 }
 
 /** Arbeidsrekkefoelgen, kort, ut fra hva jobben inneholder. */
+const KNIVMAT = new Set(["850200", "850600", "850300", "850700"]);
 function arbeid(b: FresBestilling, j: FresJobb): string[] {
   const steg: string[] = [];
   const n = Math.max(1, b.antall ?? 1), folie = b.foliekode ?? "3165-215";
@@ -132,6 +142,14 @@ function arbeid(b: FresBestilling, j: FresJobb): string[] {
     return [`Hent ${j.plater.length > 1 ? `${j.plater.length} plater` : "platen"} på lager.`, `Print på Colorado (${folie}), ${n} stk.`,
       "Rengjør platen og legg på printene ett og ett, med regmerkene hele.",
       `Skjær gjennom folie og plate på Summa med kniv, kamera på regmerkene. Kjør fila ${n} gang${n > 1 ? "er" : ""}.`,
+      ...(j.borr?.length ? [`Bor ${j.borr.length} hull per skilt ved borremerkene (Ø ${j.skiltForm?.hull?.type === "avstand" ? "9 mm, avstandsstykker" : "5 mm, skruer"}).`] : []), "Kvalitetssikre, rydd og pakk."];
+  }
+  if (j.vei === "helplate" && j.klipp) {
+    const d = j.deler[0], [x0, y0, x1, y1] = bbox(d.geo), m = j.plater.length;
+    const rest = j.plater.some((p) => p.kappL || p.brukt[0] < b.plate.lengde - 2);
+    return [`Hent ${m > 1 ? `${m} plater` : "platen"} på lager.`, `${KNIVMAT.has(b.plate.kode) ? "Kapp" : "Klipp"} platene til ${Math.round(x1 - x0)} x ${Math.round(y1 - y0)} mm (${j.klipp.kutt} kutt, se platene).${rest ? " Brukbar rest (minst 500 mm) går på lager." : ""}`,
+      `Print på Colorado (${folie}), ${n} stk, og thru på Summa (folien ${FRES_GEO.bleed} mm større enn platen).`,
+      "Rengjør platene og legg på folien.", "Renskjær langs platekanten med kniv.",
       ...(j.borr?.length ? [`Bor ${j.borr.length} hull per skilt ved borremerkene (Ø ${j.skiltForm?.hull?.type === "avstand" ? "9 mm, avstandsstykker" : "5 mm, skruer"}).`] : []), "Kvalitetssikre, rydd og pakk."];
   }
   if (j.vei === "helplate") {

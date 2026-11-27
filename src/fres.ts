@@ -86,6 +86,9 @@ export interface SkiltForm {
   radius?: number;                                        // hjoerneradius mm, 0 = rette hjoerner
   hull?: { antall: 2 | 4; type: "skrue" | "avstand" };    // skrue Ø5 15 mm inn, avstandsstykke Ø9 20 mm inn (hode Ø25)
   bukk?: { antall: 1 | 2; akse: "topp-bunn" | "venstre-hoyre"; mm: number };   // bare aluminium, alltid rett
+  /** hvilke hjoerner som rundes: nede til hoyre, oppe til hoyre, oppe til venstre, nede til venstre. Mangler = alle.
+   *  Delt skilt (Eirik 27.11.2026): bare de fire ytterhjoernene paa hele skiltet rundes. */
+  hjorner?: [boolean, boolean, boolean, boolean];
 }
 export const SKILT_HULL = { skrue: { d: 5, inn: 15 }, avstand: { d: 9, inn: 20 } };
 export const INNHUK = { bredde: 2, dybde: 2 };
@@ -97,7 +100,11 @@ export function formSkilt(d: Del, f: SkiltForm, medHull = true): { geo: MultiPol
   const r = Math.max(0, Math.min(f.radius ?? 0, w / 2, h / 2));
   const ring: Pt[] = [];
   const hj = (cx: number, cy: number, a0: number) => { const n = Math.max(2, Math.ceil(r / 0.5)); for (let i = 0; i <= n; i++) { const a = a0 + (i / n) * Math.PI / 2; ring.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); } };
-  if (r > 0) { hj(x1 - r, y0 + r, -Math.PI / 2); hj(x1 - r, y1 - r, 0); hj(x0 + r, y1 - r, Math.PI / 2); hj(x0 + r, y0 + r, Math.PI); }
+  const rh = f.hjorner ?? [true, true, true, true];
+  if (r > 0 && rh.some(Boolean)) {
+    const hjp: [number, number, number, Pt][] = [[x1 - r, y0 + r, -Math.PI / 2, [x1, y0]], [x1 - r, y1 - r, 0, [x1, y1]], [x0 + r, y1 - r, Math.PI / 2, [x0, y1]], [x0 + r, y0 + r, Math.PI, [x0, y0]]];
+    hjp.forEach(([cx, cy, a0, p], i) => { if (rh[i]) hj(cx, cy, a0); else ring.push(p); });
+  }
   else ring.push([x0, y0], [x1, y0], [x1, y1], [x0, y1]);
   let geo: MultiPoly = [[ring]];
   const kutt: MultiPoly[] = [];
@@ -197,6 +204,10 @@ export interface FresJobb {
   skiltForm?: SkiltForm;
   /** Summa og hel plate: hullsentre (mm, lokal ramme) som printes som borremerker og bores for haand */
   borr?: Pt[];
+  /** hel plate kappet i én retning (Eirik 27.11.2026): skiltet deler et mål med platen, resten klippes for hånd */
+  klipp?: { kutt: number; kuttM: number };
+  /** delt plateskilt (Eirik 27.11.2026): skiltet er større enn platen og lages i flere deler som monteres kant i kant */
+  delt?: { tekst: string; kutt?: { xs: number[]; ys: number[] }; deler: { navn: string; mm: [number, number]; b: FresBestilling; j: FresJobb }[] };
 }
 
 /* ------------------------------------------------------------------ */
@@ -1139,7 +1150,18 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
 }
 
 /** Fresetall til prisen: per plate og samlet. */
-export function fresTall(j: FresJobb, antall: number) {
+export function fresTall(j: FresJobb, antall: number): any {
+  // delt plateskilt: summen av delene, hver med sitt eget antall
+  if (j.delt) {
+    const t = j.delt.deler.map((x) => fresTall(x.j, Math.max(1, x.b.antall ?? 1)));
+    const sum = (k: string) => t.reduce((a, x) => a + (x[k] ?? 0), 0);
+    const omkrets = sum("omkretsM"), areal = sum("arealM2");
+    return {
+      omkretsM: omkrets, utvendigM: sum("utvendigM"), innvendigM: sum("innvendigM"), arealM2: areal, objekter: sum("objekter"),
+      oa: areal > 0 ? (omkrets * 100) / (areal * 1e4) : 0, baner: sum("baner"), utvBaner: sum("utvBaner"), kappM: sum("kappM"), kappBaner: sum("kappBaner"),
+      printM2: sum("printM2"), printRuter: t.flatMap((x) => x.printRuter), folieM2: sum("folieM2"), folieM2PerFarge: {}, feltM2: sum("feltM2"), plater: t.flatMap((x) => x.plater),
+    };
+  }
   const deler = j.deler;
   const utv = deler.reduce((s, d) => s + omkretsMp(d.geo.map((p) => [p[0]])), 0) * antall;
   const omkrets = deler.reduce((s, d) => s + d.omkrets, 0) * antall;

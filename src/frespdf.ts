@@ -343,6 +343,14 @@ export async function byggFresFiler(b: FresBestilling, j: FresJobb): Promise<Fre
   const navn = `${b.ordrenr} ${filnavnDel(b.produkt ?? "Logo")}`;
   const folie = b.foliekode ?? "3165-215";
   const filer: FresFil[] = [];
+  // delt plateskilt (Eirik 27.11.2026): filene og produksjonsskissen per del, én korrektur for hele skiltet
+  if (j.delt) {
+    for (const x of j.delt.deler) for (const f of await byggFresFiler(x.b, x.j)) if (!/_Korrektur_/.test(f.navn)) filer.push({ ...f, beskrivelse: `Del ${x.navn}: ${f.beskrivelse}` });
+    const obj = filnavnDel(b.produkt ?? "Skilt").replace(/ /g, "");
+    try { filer.push({ navn: `${b.ordrenr}_Korrektur_${obj}_rev1.pdf`, data: await byggKorrektur(b, { ...j, vei: "helplate" }), beskrivelse: "Korrektur til kunden, hele skiltet i målestokk med delingen" }); }
+    catch (e) { console.error("korrektur:", e); }
+    return filer;
+  }
   if (j.vei === "summa" || j.vei === "helplate") return byggSkiltFiler(b, j, navn, folie);
   // like plater slaas sammen, ogsaa printfilene (settet kjoeres flere ganger)
   const sign = j.plater.map(plateSignatur);
@@ -392,7 +400,7 @@ async function byggSkiltFiler(b: FresBestilling, j: FresJobb, navn: string, foli
   const [x0, y0, x1, y1] = bbox(d.geo);
   const filer: FresFil[] = [{ navn: `${navn} Print+thru ${folie} ${antall} stk 100%.pdf`, data: pdata,
     beskrivelse: summa ? `Skilt ${(x1 - x0).toFixed(0)} x ${(y1 - y0).toFixed(0)} mm. Folien legges på platen, Summa skjærer gjennom folie og plate langs thru-linjen` :
-      `Hel plate ${(x1 - x0).toFixed(0)} x ${(y1 - y0).toFixed(0)} mm. Folien skjæres ${FRES_GEO.bleed} mm utenfor platen, legges på og renskjæres langs kanten` }];
+      `${j.klipp ? "Klippet plate" : "Hel plate"} ${(x1 - x0).toFixed(0)} x ${(y1 - y0).toFixed(0)} mm. Folien skjæres ${FRES_GEO.bleed} mm utenfor platen, legges på og renskjæres langs kanten` }];
   const obj = filnavnDel(b.produkt ?? "Skilt").replace(/ /g, "");
   try { filer.push({ navn: `${b.ordrenr}_Produksjonsskisse_${obj}.pdf`, data: await byggProduksjonsskisse(b, j, filer, new Map([[0, pdata]])), beskrivelse: "Produksjonsskisse: platene, mål og arbeidsrekkefølge" }); }
   catch (e) { console.error("produksjonsskisse:", e); }
