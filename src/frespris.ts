@@ -16,6 +16,8 @@ export interface FresSatser {
   paaslagMaskin: number;
   paaslagArbeid: number;
   oppstartMin: number;           // finne plate, fil, oppsett
+  avslutningMin: number;         // rydde, avfall, pakke, kvalitetssikre
+  oppstartUt: number;            // utpris for hele oppstartsbolken (oppstart + avslutning)
   plateByttMin: number;
   appliseringOppstartMin: number;  // operasjon 7
   appliseringMinPerM2: number;
@@ -47,8 +49,10 @@ export const STD_SATSER: FresSatser = {
   paaslagPlate: 1.0,
   paaslagRest: 0.3,
   paaslagMaskin: 1.0,
-  paaslagArbeid: 0.5,
+  paaslagArbeid: 1.0,             // Eirik 27.11.2026: opp fra 50 %
   oppstartMin: 15,
+  avslutningMin: 15,              // Eirik 27.11.2026: rydde, avfall, pakke, kvalitetssikre
+  oppstartUt: 750,                // Eirik 27.11.2026: bolken prises som prislistens oppstart fres
   plateByttMin: 10,
   appliseringOppstartMin: 2,
   appliseringMinPerM2: 1,
@@ -110,16 +114,20 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
   linjer.push({ navn: "Maskintid fres", detalj: `${t.omkretsM.toFixed(2)} m x ${p.pass} pass / ${p.mmPerS} mm/s`, mengde: `${r1(fresMin)} min`, inn: fresMin / 60 * s.maskinTimekost, ut: fresMin / 60 * s.maskinTimekost * (1 + s.paaslagMaskin), type: "maskin" });
   if (valg.fals) linjer.push({ navn: "Maskintid fals", detalj: `${t.utvendigM.toFixed(2)} m / ${falsV} mm/s, 18 000 rpm`, mengde: `${r1(falsMin)} min`, inn: falsMin / 60 * s.maskinTimekost, ut: falsMin / 60 * s.maskinTimekost * (1 + s.paaslagMaskin), type: "maskin" });
   // arbeidstid
+  // oppstartsbolken (oppstart + avslutning) har fast utpris; resten er loepende arbeid
+  const bolkMin = s.oppstartMin + s.avslutningMin;
+  linjer.push({ navn: "Oppstart og avslutning", detalj: `${s.oppstartMin} min oppstart (plate, fil, oppsett) + ${s.avslutningMin} min avslutning (rydde, avfall, pakke, kvalitetssikre), fast utpris`, mengde: `${bolkMin} min`, inn: bolkMin / 60 * s.arbeidTimekost, ut: s.oppstartUt, type: "arbeid" });
   const arbeid = [
-    { navn: "Oppstart (plate, fil, oppsett)", min: s.oppstartMin },
     { navn: `Platebytte (${j.plater.length - 1} stk)`, min: s.plateByttMin * (j.plater.length - 1) },
     { navn: `Håndtering (${t.objekter} objekter, O/A ${t.oa.toFixed(3)})`, min: t.objekter * (s.haandteringMinPerObjekt + s.haandteringMinPerOA * t.oa) },
     { navn: `Betjening (${Math.round(s.betjeningAndel * 100)} % av maskintiden)`, min: s.betjeningAndel * maskinMin },
   ];
   const applM2 = t.printM2 + t.folieM2;
   if (applM2 > 0) arbeid.splice(2, 0, { navn: `Applisering folie (${applM2.toFixed(2)} m²)`, min: s.appliseringOppstartMin + s.appliseringMinPerM2 * applM2 });
-  const arbeidMin = arbeid.reduce((a, b) => a + b.min, 0);
-  linjer.push({ navn: "Arbeidstid", detalj: `${s.arbeidTimekost} kr/t (860100)`, mengde: `${r1(arbeidMin)} min`, inn: arbeidMin / 60 * s.arbeidTimekost, ut: arbeidMin / 60 * s.arbeidTimekost * (1 + s.paaslagArbeid), type: "arbeid" });
+  const lopendeMin = arbeid.reduce((a, b) => a + b.min, 0);
+  const arbeidMin = lopendeMin + bolkMin;
+  arbeid.unshift({ navn: "Oppstart (plate, fil, oppsett)", min: s.oppstartMin }, { navn: "Avslutning (rydde, avfall, pakke, kvalitetssikre)", min: s.avslutningMin });
+  linjer.push({ navn: "Arbeidstid, løpende", detalj: `${s.arbeidTimekost} kr/t (860100)`, mengde: `${r1(lopendeMin)} min`, inn: lopendeMin / 60 * s.arbeidTimekost, ut: lopendeMin / 60 * s.arbeidTimekost * (1 + s.paaslagArbeid), type: "arbeid" });
   const innpris = linjer.reduce((a, l) => a + l.inn, 0), utpris = linjer.reduce((a, l) => a + l.ut, 0);
   const innprisOverhead = innpris * s.overhead;
   return { linjer, maskinMin, arbeidMin, arbeid, innpris, utpris, innprisOverhead, dg: utpris > 0 ? (utpris - innprisOverhead) / utpris : 0, tall: t };
