@@ -37,6 +37,11 @@ export interface FresSatser {
   summaMmPerS?: number;            // knivhastighet gjennom plate, ANSLAG
   printMinM2: number;              // utgaatt 27.11.2026 (Eirik): print prises som platekapp, se printRull
   printRullMm?: number;            // rullbredden folien kjoepes i (3165-215: 1370)
+  /** rullbreddene for printfolien med printbar bredde. Velges den som gir lavest kostnad (Eirik 27.11.2026:
+   *  3165 finnes i 1050, 1372 og 1520). SKAL OVER I KOMPONENTVARENE I SIGNHUB: hvilke folier som finnes i hvilke bredder. */
+  printRuller?: { rull: number; maks: number }[];
+  /** rest av rullbredden: bare folie og laminat (ingen blekk, ingen operasjoner). 3165 M 33,07 + 215 45,44 (SignHub 27.11) */
+  printRestInnprisM2?: number;
   printMaksMm?: number;            // printbar bredde (1300)
   printInnprisM2: number;
   folieInnprisM2: number;          // innfarget folie over platen ved sarg uten print (751-010)
@@ -82,6 +87,8 @@ export const STD_SATSER: FresSatser = {
   printTrapp: [[0, 653]],
   printMinM2: 0,                  // Eirik 27.11.2026: ingen minstedebitering, prinsippet fra platekapp
   printRullMm: 1370,
+  printRuller: [{ rull: 1050, maks: 980 }, { rull: 1372, maks: 1300 }, { rull: 1520, maks: 1450 }],
+  printRestInnprisM2: 78.51,
   plateHentMin: 5,
   hullMinPerSkilt: 2,
   bukkMinPerBukk: 5,
@@ -127,17 +134,18 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
   if (t.printM2 > 0) {
     // samme prinsipp som platekapp (Eirik 27.11.2026): brukt lengde av rullen x brukt bredde til full pris,
     // resten av rullbredden over samme lengde til innpris med paaslagRest. Ingen minstedebitering.
-    const R = s.printRullMm ?? 1370;
     const trinnFor = (m2: number) => [...s.printTrapp].sort((a, b) => a[0] - b[0]).filter(([fra]) => m2 >= fra).pop() ?? s.printTrapp[0];
-    const valg = printRull(t.printRuter ?? [], s.printMaksMm ?? 1300).map((r) => {
+    const restPris = s.printRestInnprisM2 ?? s.printInnprisM2;
+    const ruller = s.printRuller?.length ? s.printRuller : [{ rull: s.printRullMm ?? 1370, maks: s.printMaksMm ?? 1300 }];
+    const valg = ruller.flatMap(({ rull: R, maks }) => printRull(t.printRuter ?? [], maks).filter((r) => r.bredde <= maks + 0.5).map((r) => {
       const L = Math.ceil(r.lengde / 10) * 10, Hb = Math.min(R, Math.ceil(r.bredde / 10) * 10);
       const m2 = Math.max(t.printM2, (L * Hb) / 1e6), rest = (L * (R - Hb)) / 1e6;
-      return { L, Hb, m2, rest, ut: m2 * trinnFor(m2)[1] + rest * s.printInnprisM2 * (1 + s.paaslagRest) };
-    });
-    const { L, Hb, m2, rest } = valg.length ? valg.sort((a, b) => a.ut - b.ut)[0] : { L: 0, Hb: 0, m2: t.printM2, rest: 0 };
+      return { R, L, Hb, m2, rest, ut: m2 * trinnFor(m2)[1] + rest * restPris * (1 + s.paaslagRest) };
+    }));
+    const { R, L, Hb, m2, rest } = valg.length ? valg.sort((a, b) => a.ut - b.ut)[0] : { R: s.printRullMm ?? 1370, L: 0, Hb: 0, m2: t.printM2, rest: 0 };
     const trinn = trinnFor(m2);
-    linjer.push({ navn: "Print 3165-215", detalj: `${trinn[1]} kr/m² (110100), ${L} x ${Hb} mm av rullen`, mengde: `${m2.toFixed(3)} m²`, inn: m2 * s.printInnprisM2, ut: m2 * trinn[1], type: "material" });
-    if (rest > 0.0005) linjer.push({ navn: "Print, resten av rullbredden", detalj: `${L} x ${R - Hb} mm, innpris + ${Math.round(s.paaslagRest * 100)} %`, mengde: `${rest.toFixed(3)} m²`, inn: rest * s.printInnprisM2, ut: rest * s.printInnprisM2 * (1 + s.paaslagRest), type: "material" });
+    linjer.push({ navn: "Print 3165-215", detalj: `${trinn[1]} kr/m² (110100), ${L} x ${Hb} mm av ${R}-rullen`, mengde: `${m2.toFixed(3)} m²`, inn: m2 * s.printInnprisM2, ut: m2 * trinn[1], type: "material" });
+    if (rest > 0.0005) linjer.push({ navn: "Print, resten av rullbredden", detalj: `${L} x ${R - Hb} mm, bare folie og laminat (${restPris} kr/m²) + ${Math.round(s.paaslagRest * 100)} %`, mengde: `${rest.toFixed(3)} m²`, inn: rest * restPris, ut: rest * restPris * (1 + s.paaslagRest), type: "material" });
     linjer.push({ navn: "Oppstart print", detalj: "270100", mengde: "1", inn: s.oppstartPrintInn, ut: s.oppstartPrintUt, type: "material" });
   }
   for (const [farge, m2] of Object.entries(t.folieM2PerFarge ?? {})) {
