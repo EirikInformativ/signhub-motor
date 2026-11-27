@@ -217,6 +217,19 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
   catch (e: any) { ok = false; melding = String(e.message).slice(0, 80); }
   sjekk(ok, `Innovex 1500 x 20, alt print, PVC sort 19: filer uten feil ${melding}`);
 }
+// klippebaner og bilder (Naerbutikken 500 x 20, alt print, Eirik 27.11.2026): gradienttrinn klippet til ellipsen
+{
+  const pn = new Uint8Array(readFileSync("naerbutikken.pdf"));
+  const Ln = await lesDeler(pn, 500);
+  const an = Ln.deler.reduce((s, d) => s + arealMp(d.geo), 0), bn = bbox(Ln.deler.flatMap((d) => d.geo));
+  sjekk(Ln.deler.length === 1 && Math.abs(an - Math.PI * 250 * 129.8) < 0.01 * an && bn[2] - bn[0] > 499 && bn[3] - bn[1] < 262, `Nærbutikken er én ellipse 500 x ${(bn[3] - bn[1]).toFixed(0)} mm (${Ln.deler.length} deler, ${an.toFixed(0)} mm²)`);
+  const dn: Record<number, "print"> = {}; for (const d of Ln.deler) dn[d.id] = "print";
+  const bnb = { ...b, pdf: pn, breddeMm: 500, antall: 20, plateFarge: "#FFFFFF", delValg: dn } as any;
+  let okn = true, mn = ""; const t0 = Date.now();
+  try { const jn = await planleggFres(bnb); await byggFresFiler(bnb, jn); sjekk(jn.plater.length === 2, `Nærbutikken 500 x 20: ${jn.plater.length} plater, ${((Date.now() - t0) / 1000).toFixed(1)} s`); }
+  catch (e: any) { okn = false; mn = String(e.message).slice(0, 80); }
+  sjekk(okn, `Nærbutikken 500 x 20 gir filer ${mn}`);
+}
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");
 }

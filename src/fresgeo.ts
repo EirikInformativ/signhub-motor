@@ -175,14 +175,25 @@ export function segDist(p: Pt, a: Pt, b: Pt): number {
 }
 
 /** Minste avstand mellom to flater (0 ved overlapp). */
-export function avstand(a: MultiPoly, b: MultiPoly): number {
+/**
+ * Minste avstand mellom to flater. Med `grense`: er avstanden sikkert minst grense (ut fra rammene),
+ * returneres en nedre grense uten eksakt regning (Naerbutikken 20 stk brukte 73 s her).
+ */
+export function avstand(a: MultiPoly, b: MultiPoly, grense = Infinity): number {
   const [ax0, ay0, ax1, ay1] = bbox(a), [bx0, by0, bx1, by1] = bbox(b);
+  const lb = Math.hypot(Math.max(0, bx0 - ax1, ax0 - bx1), Math.max(0, by0 - ay1, ay0 - by1));
+  if (lb >= grense) return lb;
   if (!(ax1 < bx0 || bx1 < ax0 || ay1 < by0 || by1 < ay0) && snitt(a, b).length) return 0;
-  const sa: [Pt, Pt][] = [], sb: [Pt, Pt][] = [];
-  for (const p of a) for (const r of p) for (let i = 0; i + 1 < r.length; i++) sa.push([r[i], r[i + 1]]);
-  for (const p of b) for (const r of p) for (let i = 0; i + 1 < r.length; i++) sb.push([r[i], r[i + 1]]);
+  const seg = (mp: MultiPoly) => { const ut: [Pt, Pt, number, number, number, number][] = [];
+    for (const p of mp) for (const r of p) for (let i = 0; i + 1 < r.length; i++) { const u = r[i], v = r[i + 1];
+      ut.push([u, v, Math.min(u[0], v[0]), Math.min(u[1], v[1]), Math.max(u[0], v[0]), Math.max(u[1], v[1])]); }
+    return ut.sort((x, y) => x[2] - y[2]); };
+  const sa = seg(a), sb = seg(b);
   let m = Infinity;
-  for (const [p, q] of sa) for (const [u, v] of sb) {
+  for (const [p, q, x0, y0, x1, y1] of sa) for (const [u, v, u0, v0, u1, v1] of sb) {
+    if (u0 - x1 >= m) break;           // sb er sortert paa venstre kant: resten ligger enda lenger til hoeyre
+    const dx = Math.max(0, u0 - x1, x0 - u1), dy = Math.max(0, v0 - y1, y0 - v1);
+    if (dx >= m || dy >= m || dx * dx + dy * dy >= m * m) continue;
     const d = Math.min(segDist(p, u, v), segDist(q, u, v), segDist(u, p, q), segDist(v, p, q));
     if (d < m) m = d;
   }

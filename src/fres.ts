@@ -7,11 +7,12 @@
  * Print+kiss+thru), én fresefil per plate, og tallene prisen regnes av.
  * Alt er mm med y oppover, platen ligger med lengden (1560) langs x.
  */
-import { hentGeometriPerFarge, type MultiPoly, type Poly } from "./pdfbaner.ts";
+import { hentGeometriPerFarge, hentMalt, type MultiPoly, type Poly } from "./pdfbaner.ts";
 import { PDFDict, PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
 import {
   avstand, arealMp, bbox, buffer, diff, flytt, forenkle, inniMp, omkretsMp, rastrer,
   rekt, roter, sirkel, snitt, stripe, union, type Pt,
+  clipperOp, CLIP,
 } from "./fresgeo.ts";
 import { FONT } from "./fresfont.ts";
 import { prisFres, STD_SATSER, type FresSatser } from "./frespris.ts";
@@ -134,8 +135,55 @@ export async function harGradient(pdf: Uint8Array): Promise<boolean> {
   return false;
 }
 
-export async function lesDeler(pdf: Uint8Array, breddeMm: number) {
-  const g = await hentGeometriPerFarge(pdf, 1);
+/**
+ * Fargelag fra maleoperasjonene med klipp, alt i clipper-lib (polygon-clipping taaler ikke
+ * hundrevis av gradienttrinn som deler kanter). Naere farger (inntil 24 per kanal) slaas sammen,
+ * saa en gradient blir noen faa lag. Malerrekkefoelge: det som males sist, dekker det under.
+ */
+function lagFraMalt(mm: { malt: { flate: MultiPoly; hvit: boolean; hex: string; klipp?: MultiPoly[] }[]; levendeTekst: boolean }) {
+  const kCache = new Map<MultiPoly[], MultiPoly>();
+  const klippAv = (k: MultiPoly[]) => { let v = kCache.get(k); if (!v) { v = k.slice(1).reduce((a, b) => clipperOp(CLIP.snitt, [a], [b]), clipperOp(CLIP.union, [k[0]], [])); kCache.set(k, v); } return v; };
+  const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const rep: { hex: string; hvit: boolean; c: number[] }[] = [];
+  const repFor = (hex: string, hvit: boolean) => {
+    const c = rgb(hex);
+    let r = rep.find((x) => x.hvit === hvit && Math.max(...x.c.map((v, i) => Math.abs(v - c[i]))) <= 24);
+    if (!r) { r = { hex, hvit, c }; rep.push(r); }
+    return r;
+  };
+  let dekket: MultiPoly = [];
+  const vis = new Map<object, MultiPoly[]>();
+  const rekkef: object[] = [];
+  for (let i = mm.malt.length - 1; i >= 0; i--) {
+    const m = mm.malt[i];
+    if (!m.flate.length) continue;
+    const f = m.klipp ? clipperOp(CLIP.snitt, [m.flate], [klippAv(m.klipp)]) : clipperOp(CLIP.union, [m.flate], []);
+    if (!f.length) continue;
+    const v = dekket.length ? clipperOp(CLIP.diff, [f], [dekket]) : f;
+    dekket = clipperOp(CLIP.union, [dekket, f], []);
+    if (!v.length) continue;
+    const r = repFor(m.hex, m.hvit);
+    if (!vis.has(r)) { vis.set(r, []); rekkef.push(r); }
+    vis.get(r)!.push(v);
+  }
+  const lag = rekkef.map((r: any) => ({ hex: r.hex as string, hvit: r.hvit as boolean, flate: clipperOp(CLIP.union, vis.get(r)!, []) }));
+  return { lag, bbox: bbox(dekket) as [number, number, number, number], levendeTekst: mm.levendeTekst };
+}
+
+const LES_CACHE = new Map<string, any>();
+/** Leser logoen; samme fil og bredde leses bare én gang (planleggingen leser to ganger, artefakten tre). Gir alltid en fersk kopi. */
+export async function lesDeler(pdf: Uint8Array, breddeMm: number): Promise<Awaited<ReturnType<typeof lesDelerFersk>>> {
+  let h = 0; for (let i = 0; i < pdf.length; i += 251) h = (h * 31 + pdf[i]) | 0;
+  const nk = `${pdf.length}:${h}:${breddeMm}`;
+  if (!LES_CACHE.has(nk)) { if (LES_CACHE.size > 6) LES_CACHE.clear(); LES_CACHE.set(nk, await lesDelerFersk(pdf, breddeMm)); }
+  return structuredClone(LES_CACHE.get(nk));
+}
+async function lesDelerFersk(pdf: Uint8Array, breddeMm: number) {
+  // klippebanene teller: gradienttrinn klippet til en ellipse er ellipsen (Naerbutikken, Eirik 27.11.2026).
+  // Bare naar et klipp faktisk skjaerer noe, leses fila paa den nye maaten; ellers som foer.
+  const mm = await hentMalt(pdf, 1);
+  const kutter = mm.malt.some((m) => m.klipp && m.flate.length && (() => { const [a0, b0, a1, b1] = bbox(m.flate), [c0, d0, c1, d1] = bbox(m.klipp![m.klipp!.length - 1]); return a0 < c0 - 0.5 || b0 < d0 - 0.5 || a1 > c1 + 0.5 || b1 > d1 + 0.5; })());
+  const g = kutter ? lagFraMalt(mm) : await hentGeometriPerFarge(pdf, 1);
   const gradient = await harGradient(pdf);
   const [X0, Y0, X1] = g.bbox;
   const k = breddeMm / (X1 - X0);
@@ -883,10 +931,10 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
     for (let i = 0; i < P.pl.length; i++) {
       const a = P.pl[i].geo;
       for (let j = i + 1; j < P.pl.length; j++) {
-        const d = avstand(a, P.pl[j].geo);
+        const d = avstand(a, P.pl[j].geo, FRES_GEO.klaring);
         if (d < FRES_GEO.klaring - 0.01) adv.push(`Bare ${d.toFixed(1)} mm mellom to elementer.`);
       }
-      if (P.pl[i].del >= 0) for (const m of mU) { const d = avstand(a, m); if (d < FRES_GEO.klaring - 0.01) adv.push(`Bare ${d.toFixed(1)} mm fra et element til et regmerke.`); }
+      if (P.pl[i].del >= 0) for (const m of mU) { const d = avstand(a, m, FRES_GEO.klaring); if (d < FRES_GEO.klaring - 0.01) adv.push(`Bare ${d.toFixed(1)} mm fra et element til et regmerke.`); }
       const [x0, y0, x1, y1] = bbox(a);
       if (Math.min(x0, y0, b.plate.lengde - x1, b.plate.bredde - y1) < FRES_GEO.platekant - 0.01) adv.push("Et element ligger nærmere platekanten enn 8 mm.");
     }

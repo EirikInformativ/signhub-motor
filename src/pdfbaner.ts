@@ -498,10 +498,18 @@ function hvitOp(op: string, tall: number[]): boolean | null {
 
 const TOKEN = /\/[^\s/[\]<>(){}]+|<<|>>|\[|\]|[^\s[\]<>(){}/]+/g;
 
-interface Malt { ringer: Ring[]; hvit: boolean; hex: string }
+interface Malt { ringer: Ring[]; hvit: boolean; hex: string; klipp?: MultiPoly[] }
+/**
+ * Klippebaner (W/W*) tas med bare naar kalleren ber om det (fresemotoren, Eirik 27.11.2026:
+ * Naerbutikken-logoen er gradienttrinn som er mye stoerre enn ellipsen de klippes til).
+ * Skjaeremotoren leser fortsatt uten klipp, slik den alltid har gjort.
+ */
+let MED_KLIPP = false;
 
 function gaa(data: string, res: PDFDict | undefined, ctm: Mat, tol: number,
-             dybde: number, ut: Malt[]) {
+             dybde: number, ut: Malt[], klipp0: MultiPoly[] | null = null) {
+  let klipp: MultiPoly[] | null = klipp0, wNeste = false;
+  const klippStabel: (MultiPoly[] | null)[] = [];
   const stabel: Mat[] = [];
   const hvitStabel: boolean[] = [];
   const csStabel: (Cs | null)[] = [];
@@ -542,11 +550,11 @@ function gaa(data: string, res: PDFDict | undefined, ctm: Mat, tol: number,
     const op = tk;
 
     if (op === "q") {
-      stabel.push(cur); hvitStabel.push(hvit); csStabel.push(fillCs); fargeStabel.push(farge);
+      stabel.push(cur); hvitStabel.push(hvit); csStabel.push(fillCs); fargeStabel.push(farge); klippStabel.push(klipp);
       sStabel.push({ h: sHvit, c: sCs, f: sFarge, b: bredde, ca: cap, j: join, m: miter });
     } else if (op === "Q") {
       if (stabel.length) {
-        cur = stabel.pop()!; hvit = hvitStabel.pop()!;
+        cur = stabel.pop()!; hvit = hvitStabel.pop()!; klipp = klippStabel.length ? klippStabel.pop()! : klipp0;
         fillCs = csStabel.pop()!; farge = fargeStabel.pop()!;
         const s2 = sStabel.pop();
         if (s2) { sHvit = s2.h; sCs = s2.c; sFarge = s2.f; bredde = s2.b;
@@ -592,30 +600,39 @@ function gaa(data: string, res: PDFDict | undefined, ctm: Mat, tol: number,
       naLukket = true;
       lukk();
       pos = start = app(cur, x, y);
-    } else if (MALE_FYLL.has(op) || MALE_STREK.has(op)) {
+    } else if (op === "W" || op === "W*") { wNeste = MED_KLIPP; }
+    else if (MALE_FYLL.has(op) || MALE_STREK.has(op)) {
       if (SKAL_LUKKES.has(op)) naLukket = true;
       lukk();
+      if (wNeste) { klipp = nyttKlipp(klipp, pending); wNeste = false; }
       if (pending.length) {
-        if (MALE_FYLL.has(op)) ut.push({ ringer: pending, hvit, hex: tilHex(farge) });
+        const kl = klipp ?? undefined;
+        if (MALE_FYLL.has(op)) ut.push({ ringer: pending, hvit, hex: tilHex(farge), klipp: kl });
         if (MALE_STREK.has(op)) {
           // strekbredden star i brukerrommet og ma folge med skaleringen
           const sk = Math.sqrt(Math.abs(cur[0] * cur[3] - cur[1] * cur[2])) || 1;
           const r = strekTilRinger(pending, lukket, bredde * sk, cap, join, miter);
-          if (r.length) ut.push({ ringer: r, hvit: sHvit, hex: tilHex(sFarge) });
+          if (r.length) ut.push({ ringer: r, hvit: sHvit, hex: tilHex(sFarge), klipp: klipp ?? undefined });
         }
       }
       pending = []; lukket = [];
-    } else if (MALE_ANNET.has(op)) { lukk(); pending = []; lukket = []; }
+    } else if (MALE_ANNET.has(op)) { lukk(); if (wNeste) { klipp = nyttKlipp(klipp, pending); wNeste = false; } pending = []; lukket = []; }
     else if (op === "Do" && navn && dybde < 4) {
       const xo = res?.lookup(PDFName.of("XObject"), PDFDict);
       const form: any = xo?.lookup(PDFName.of(navn));
       if (form) {
         const dict: PDFDict = form.dict ?? form;
+        // innsatt bilde: flaten det dekker (enhetskvadratet i CTM, innenfor klippet). Bare med klipp
+        // (fresemotoren): Naerbutikken har ellipsens innside som bilder (Eirik 27.11.2026)
+        if (MED_KLIPP && String(dict.lookup(PDFName.of("Subtype"))) === "/Image") {
+          const r: Ring = [app(cur, 0, 0), app(cur, 1, 0), app(cur, 1, 1), app(cur, 0, 1), app(cur, 0, 0)];
+          ut.push({ ringer: [r], hvit: false, hex: "#9A9A9A", klipp: klipp ?? undefined });
+        }
         if (String(dict.lookup(PDFName.of("Subtype"))) === "/Form") {
           const mArr = dict.lookup(PDFName.of("Matrix"), PDFArray);
           const fm: Mat = mArr ? (mArr.asArray().map((v: any) => v.asNumber()) as Mat) : ID;
           gaa(streamText(form), dict.lookup(PDFName.of("Resources"), PDFDict),
-              mul(fm, cur), tol, dybde + 1, ut);
+              mul(fm, cur), tol, dybde + 1, ut, klipp);
         }
       }
     } else {
@@ -627,6 +644,13 @@ function gaa(data: string, res: PDFDict | undefined, ctm: Mat, tol: number,
     if (op !== "cs" && op !== "CS") tall = [];
   }
   lukk();
+}
+
+/** Klippet er snittet av alle klippebanene i lista; kalleren regner snittet selv. */
+function nyttKlipp(gammelt: MultiPoly[] | null, ringer: Ring[]): MultiPoly[] | null {
+  const r = ringer.filter((x) => x.length > 2).map(lukkRing);
+  if (!r.length) return gammelt;
+  return [...(gammelt ?? []), nestRinger(r)];
 }
 
 function ringAreal(r: Ring): number {
@@ -862,7 +886,7 @@ function harTekst(data: string, res: PDFDict | undefined, dybde: number): boolea
   return false;
 }
 
-async function lesMalt(pdf: Uint8Array, skala: number, sagMm: number) {
+async function lesMalt(pdf: Uint8Array, skala: number, sagMm: number, medKlipp = false) {
   const doc = await PDFDocument.load(pdf, { ignoreEncryption: true });
   const page: any = doc.getPage(0);
   let innhold = "";
@@ -878,7 +902,8 @@ async function lesMalt(pdf: Uint8Array, skala: number, sagMm: number) {
   const tolPt = ((sagMm / 25.4) * 72) / Math.max(skala, 1e-9);
   const tol = (4 * tolPt) ** 2;
   const malt: Malt[] = [];
-  gaa(innhold, page.node.Resources(), ID, tol, 0, malt);
+  MED_KLIPP = medKlipp;
+  try { gaa(innhold, page.node.Resources(), ID, tol, 0, malt); } finally { MED_KLIPP = false; }
   return { malt, levendeTekst };
 }
 
@@ -895,6 +920,16 @@ function boksen(flate: MultiPoly): [number, number, number, number] {
 function somFlate(m: Malt): MultiPoly {
   const ringer = m.ringer.filter((r) => r.length > 2).map(lukkRing);
   return ringer.length ? nestRinger(ringer) : [];
+}
+
+/**
+ * Hver maleoperasjon for seg, i malerrekkefoelge, med klippebanen den ble malt innenfor.
+ * Brukes av fresemotoren, som gjoer klipp og fargeseparasjon selv med clipper-lib.
+ */
+export async function hentMalt(pdf: Uint8Array, skala: number, sagMm = 0.02):
+    Promise<{ malt: { flate: MultiPoly; hvit: boolean; hex: string; klipp?: MultiPoly[] }[]; levendeTekst: boolean }> {
+  const { malt, levendeTekst } = await lesMalt(pdf, skala, sagMm, true);
+  return { malt: malt.map((m) => ({ flate: somFlate(m), hvit: m.hvit, hex: m.hex, klipp: m.klipp })), levendeTekst };
 }
 
 export async function hentGeometri(
