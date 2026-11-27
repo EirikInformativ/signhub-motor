@@ -13,7 +13,7 @@ import {
   PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFString, decodePDFRawStream,
 } from "pdf-lib";
 import { separasjon } from "./skjaereform.ts";
-import { FRES_GEO, type FresBestilling, type FresJobb } from "./fres.ts";
+import { FRES_GEO, plateSignatur, type FresBestilling, type FresJobb } from "./fres.ts";
 import { bbox, buffer, type Pt } from "./fresgeo.ts";
 import type { MultiPoly } from "./pdfbaner.ts";
 const ClipperLib: any = (clipperModul as any).default ?? clipperModul;
@@ -335,17 +335,18 @@ export async function byggFresFiler(b: FresBestilling, j: FresJobb): Promise<Fre
   const navn = `${b.ordrenr} ${filnavnDel(b.produkt ?? "Logo")}`;
   const folie = b.foliekode ?? "3165-215";
   const filer: FresFil[] = [];
-  const medPrint = j.plater.map((p, i) => i).filter((i) => j.plater[i].merker.length);
-  for (const i of medPrint) {
-    const p = j.plater[i];
+  // like plater slaas sammen, ogsaa printfilene (settet kjoeres flere ganger)
+  const sign = j.plater.map(plateSignatur);
+  const printGr: number[][] = [];
+  j.plater.forEach((p, i) => { if (!p.merker.length) return; const g = printGr.find((g2) => sign[g2[0]] === sign[i]); if (g) g.push(i); else printGr.push([i]); });
+  for (const [n, g] of printGr.entries()) {
+    const i = g[0], p = j.plater[i];
     const prosess = p.felt?.length ? "Print+kiss+thru" : "Print+thru";
-    const del = medPrint.length > 1 ? ` del ${medPrint.indexOf(i) + 1} av ${medPrint.length}` : "";
+    const del = printGr.length > 1 ? ` del ${n + 1} av ${printGr.length}` : "";
     const [tx0, ty0, tx1, ty1] = j.modus === "plateprint" ? p.thru! : j.thru!;
-    filer.push({ navn: `${navn} ${prosess} ${folie}${del} 1 stk 100%.pdf`, data: await byggPrintfil(b, j, i),
+    filer.push({ navn: `${navn} ${prosess} ${folie}${del} ${g.length} stk 100%.pdf`, data: await byggPrintfil(b, j, i),
       beskrivelse: `Print ${(tx1 - tx0).toFixed(0)} x ${(ty1 - ty0).toFixed(0)} mm` });
   }
-  // like plater slaas sammen
-  const sign = j.plater.map((p) => JSON.stringify(p.plasseringer.map((q) => [q.del, q.vinkel, q.dx.toFixed(2), q.dy.toFixed(2)]).sort()) + (p.felt ? "f" : ""));
   const grupper: number[][] = [];
   sign.forEach((s, i) => { const g = grupper.find((g) => sign[g[0]] === s); if (g) g.push(i); else grupper.push([i]); });
   const plate = filnavnDel(b.plate.navn);

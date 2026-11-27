@@ -103,6 +103,8 @@ export interface FresJobb {
   plater: PlateUtlegg[];
   advarsler: string[];
   maal: { breddeMm: number; hoydeMm: number };
+  /** ved flere stk: settet med k logoer kjoeres `ganger` ganger, resten som eget sett (Eirik 27.11.2026) */
+  sett?: { k: number; ganger: number; rest: number; plater: number; filer: number };
 }
 
 /* ------------------------------------------------------------------ */
@@ -584,9 +586,54 @@ export function plasserTekst(felt: MultiPoly): { ops: string; size: number } | n
 /* 5. Hele jobben                                                      */
 /* ------------------------------------------------------------------ */
 
+/** stoerste sett som proeves ved flere stk */
+export const SETT_MAKS = 6;
+/** gir hele antallet samlet saa faa ulike filer, proeves ikke sett */
+export const SETT_FAA_FILER = 4;
+
+/** signatur for en plate: like plater blir én fil med antall */
+export function plateSignatur(p: PlateUtlegg): string {
+  return JSON.stringify(p.plasseringer.map((q) => [q.del, q.vinkel, q.dx.toFixed(2), q.dy.toFixed(2)]).sort()) + (p.felt ? "f" : "");
+}
+function ulikeFiler(j: FresJobb): number {
+  return new Set(j.plater.map(plateSignatur)).size + new Set(j.plater.filter((p) => p.merker.length).map(plateSignatur)).size;
+}
+
+/**
+ * Ved flere stk legges et sett med k logoer ut og kjoeres flere ganger, med antall i filnavnet,
+ * i stedet for 30 til 40 ulike filer (Eirik 27.11.2026). k = 1 til 6. Valgt: faerrest plater,
+ * deretter faerrest ulike filer. Et sett som bruker inntil 1 plate mer, men halverer filene, vinner.
+ * Resten (antall delt paa k) legges ut som eget sett. Det lages aldri flere logoer enn bestilt.
+ */
 export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
-  const adv: string[] = [];
+  const n = Math.max(1, b.antall ?? 1);
   const L = await lesDeler(b.pdf, b.breddeMm);
+  if (n === 1) return planleggEtSett(b, L);
+  const sett = new Map<number, FresJobb>();
+  const kjor = async (k: number) => { if (!sett.has(k)) sett.set(k, await planleggEtSett({ ...b, antall: k, flereStk: true }, L)); return sett.get(k)!; };
+  const kand: { k: number; r: number; J: FresJobb; R: FresJobb | null; plater: number; filer: number }[] = [];
+  // hele antallet samlet er ogsaa en kandidat (smaa logoer: mange per plate); gir det faa filer, er det svaret
+  const alle = await kjor(n);
+  kand.push({ k: n, r: 0, J: alle, R: null, plater: alle.plater.length, filer: ulikeFiler(alle) });
+  if (kand[0].filer > SETT_FAA_FILER) for (let k = 1; k <= Math.min(SETT_MAKS, n - 1); k++) {
+    const J = await kjor(k), r = n % k, R = r ? await kjor(r) : null;
+    kand.push({ k, r, J, R, plater: Math.floor(n / k) * J.plater.length + (R ? R.plater.length : 0), filer: ulikeFiler(J) + (R ? ulikeFiler(R) : 0) });
+  }
+  kand.sort((a, c) => a.plater - c.plater || a.filer - c.filer);
+  let v = kand[0];
+  const billig = kand.filter((c) => c.plater <= v.plater + 1 && c.filer * 2 <= v.filer).sort((a, c) => a.filer - c.filer || a.plater - c.plater)[0];
+  if (billig) v = billig;
+  const ganger = Math.floor(n / v.k);
+  const plater: PlateUtlegg[] = [];
+  for (let g = 0; g < ganger; g++) plater.push(...v.J.plater);
+  if (v.R) plater.push(...v.R.plater);
+  const adv = [...new Set([...v.J.advarsler, ...(v.R?.advarsler ?? [])])];
+  if (v.k < n) adv.push(`Settet med ${v.k} logo${v.k > 1 ? "er" : ""} kjøres ${ganger} gang${ganger > 1 ? "er" : ""}${v.r ? `, og de siste ${v.r} legges ut som eget sett` : ""}: ${v.plater} plater, ${v.filer} ulike filer.`);
+  return { ...v.J, plater, advarsler: adv, sett: { k: v.k, ganger, rest: v.r, plater: v.plater, filer: v.filer } };
+}
+
+async function planleggEtSett(b: FresBestilling & { flereStk?: boolean }, L: Awaited<ReturnType<typeof lesDeler>>): Promise<FresJobb> {
+  const adv: string[] = [];
   if (L.levendeTekst) adv.push("Logoen har levende tekst som ikke er gjort om til kurver. Den er IKKE med i fresefilene.");
   const antall = Math.max(1, b.antall ?? 1);
   const lik = (a: string, c: string) => {
@@ -619,7 +666,7 @@ export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
       const passer = Math.max(x1 - x0, y1 - y0) + 40 <= b.plate.lengde && Math.min(x1 - x0, y1 - y0) + 40 <= b.plate.bredde;
       // flere eksemplarer: alle printede elementer paa en plate i ett printoppsett med fem regmerker,
       // ikke fem regmerker per logo (Eirik 27.11.2026)
-      const flere = (b.antall ?? 1) > 1;
+      const flere = (b.antall ?? 1) > 1 || !!b.flereStk;
       if (gr.length > 1 || !passer || flere) {
         modus = "plateprint";
         adv.push(gr.length > 1 ? "Flere elementer printes: printet følger utlegget, én printfil per plate."
@@ -672,7 +719,7 @@ export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
   const brikker: Brikke[] = [];
   // hinderet regnes én gang per del; kopiene deler det, og dermed de dreide kjernene
   const gruppeHinder = gruppe ? union(buffer(gruppe, B), buffer(union(...merker.map(([x, y]) => sirkel(x, y, FRES_GEO.regR))), B)) : null;
-  const delHinder = new Map(L.deler.map((d) => [d.id, buffer(d.geo, B)]));
+  const delHinder = new Map(L.deler.map((d) => [d.id, (d as any).hinder ??= buffer(d.geo, B)]));
   const vinkler15: number[] = []; for (let a = 0; a < 360; a += 15) vinkler15.push(a);
   for (let c = 0; c < antall; c++) {
     if (gruppe) brikker.push({ del: -1, kopi: c, geo: gruppe, hinder: gruppeHinder!, vinkler: [0, 90, 180, 270], ar: 1e12, sone: soneAv.size ? "print" : undefined });

@@ -170,8 +170,16 @@ sjekk(!!ned && Math.abs(prU.tall.baner * 10 / 60 - parseFloat(ned!.mengde)) < 0.
   const fk = await byggFresFiler({ ...b, breddeMm: 1000, antall: 6, plateFarge: "#FFFFFF", delValg: dvk } as any, jk);
   const medPrint = jk.plater.filter((p) => p.merker.length);
   const ikoner = jk.plater.reduce((s2, p) => s2 + p.plasseringer.filter((q) => ik.deler.includes(q.del)).length, 0);
-  sjekk(jk.modus === "plateprint" && medPrint.every((p) => p.merker.length === 5) && fk.filter((f) => f.navn.includes("Print")).length === medPrint.length && ikoner === 6,
+  sjekk(jk.modus === "plateprint" && medPrint.every((p) => p.merker.length === 5) && fk.filter((f) => f.navn.includes("Print")).reduce((s2, f) => s2 + +(f.navn.match(/ (\d+) stk/)?.[1] ?? 0), 0) === medPrint.length && ikoner === 6,
     `6 stk med printet ikon: ${medPrint.length} printfil(er) med 5 regmerker hver, ${ikoner} ikoner (${jk.modus})`);
+}
+// flere stk: et sett kjoeres flere ganger med antall i filnavnet (Eirik 27.11.2026)
+{
+  const js = await planleggFres({ ...b, antall: 4, plateFarge: "#FFFFFF", delValg: {} } as any);
+  const fs2 = await byggFresFiler({ ...b, antall: 4, plateFarge: "#FFFFFF", delValg: {} } as any, js);
+  const stk = fs2.reduce((s2, f) => s2 + +(f.navn.match(/ (\d+) stk/)?.[1] ?? 0), 0);
+  sjekk(stk === js.plater.length && fs2.length < js.plater.length + 1, `Innovex 4000 x 4 uten print: ${js.plater.length} plater i ${fs2.length} filer (${js.sett ? `sett på ${js.sett.k} x ${js.sett.ganger}` : "samlet"})`);
+  sjekk(js.plater.reduce((s2, p) => s2 + p.plasseringer.length, 0) === 4 * js.deler.length, "aldri flere logoer enn bestilt");
 }
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");
