@@ -33,7 +33,9 @@ export interface FresSatser {
   bukkMinPerBukk?: number;         // bukking per linje per skilt (prislisten: 10 min for 2 sider)
   plateHentMin?: number;           // plateskilt paa Summa og hel plate: hente platen paa lager (Eirik 27.11.2026)
   renskjaeringMinPerM?: number;    // hel plate: renskjaere folien langs platekanten (SignHub-operasjonen Renskjaering)
-  summaTimekost?: number;          // Summa kr/t: gjenanskaffelse + vedlikehold / timer. ANSLAG til Eirik gir tallene
+  summaTimekost?: number;          // Summa kr/t: gjenanskaffelse + vedlikehold / timer
+  coloradoKrPerM2?: number;        // Colorado kr per printet m2: timekost / m2 per time
+  /** maskinkost for Summa og Colorado gaar bare i innprisen (Eirik 27.11.2026: spiser av DG, legges ikke paa utprisen) */
   summaMmPerS?: number;            // knivhastighet gjennom plate, ANSLAG
   printMinM2: number;              // utgaatt 27.11.2026 (Eirik): print prises som platekapp, se printRull
   printRullMm?: number;            // rullbredden folien kjoepes i (3165-215: 1370)
@@ -93,7 +95,10 @@ export const STD_SATSER: FresSatser = {
   hullMinPerSkilt: 2,
   bukkMinPerBukk: 5,
   renskjaeringMinPerM: 0.25,
-  summaTimekost: 0,               // ANSLAG: mangler pris paa ny Summa og timer per aar
+  // Eirik 27.11.2026: (leasing 175 000 + vedlikehold 16 000) / 800 t = 240 kr/t
+  summaTimekost: 240,
+  // Eirik 27.11.2026: (leasing 151 000 + reserve 40 000) / 800 t = 240 kr/t, 20 m2/t (anslag) = 12 kr/m2
+  coloradoKrPerM2: 12,
   summaMmPerS: 20,                // ANSLAG
   printMaksMm: 1300,
   printInnprisM2: 272,
@@ -147,6 +152,7 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
     linjer.push({ navn: "Print 3165-215", detalj: `${trinn[1]} kr/m² (110100), ${L} x ${Hb} mm av ${R}-rullen`, mengde: `${m2.toFixed(3)} m²`, inn: m2 * s.printInnprisM2, ut: m2 * trinn[1], type: "material" });
     if (rest > 0.0005) linjer.push({ navn: "Print, resten av rullbredden", detalj: `${L} x ${R - Hb} mm, bare folie og laminat (${restPris} kr/m²) + ${Math.round(s.paaslagRest * 100)} %`, mengde: `${rest.toFixed(3)} m²`, inn: rest * restPris, ut: rest * restPris * (1 + s.paaslagRest), type: "material" });
     linjer.push({ navn: "Oppstart print", detalj: "270100", mengde: "1", inn: s.oppstartPrintInn, ut: s.oppstartPrintUt, type: "material" });
+    if (s.coloradoKrPerM2) linjer.push({ navn: "Maskintid Colorado", detalj: `${s.coloradoKrPerM2} kr/m², bare i innprisen`, mengde: `${m2.toFixed(3)} m²`, inn: m2 * s.coloradoKrPerM2, ut: 0, type: "maskin" });
   }
   for (const [farge, m2] of Object.entries(t.folieM2PerFarge ?? {})) {
     if (m2 <= 0) continue;
@@ -213,7 +219,7 @@ export function printRull(ruter: [number, number][], maks: number): { lengde: nu
 function prisSkilt(j: FresJobb, t: ReturnType<typeof fresTall>, linjer: PrisLinje[], s: FresSatser): FresPris {
   const summa = j.vei === "summa";
   const knivMin = summa ? (t.omkretsM * 1000 / (s.summaMmPerS ?? 20) / 60) : 0;
-  if (summa) linjer.push({ navn: "Maskintid Summa", detalj: `${t.omkretsM.toFixed(2)} m / ${s.summaMmPerS ?? 20} mm/s, ${s.summaTimekost ?? 0} kr/t (anslag)`, mengde: `${r1(knivMin)} min`, inn: knivMin / 60 * (s.summaTimekost ?? 0), ut: knivMin / 60 * (s.summaTimekost ?? 0) * (1 + s.paaslagMaskin), type: "maskin" });
+  if (summa) linjer.push({ navn: "Maskintid Summa", detalj: `${t.omkretsM.toFixed(2)} m / ${s.summaMmPerS ?? 20} mm/s (anslag), ${s.summaTimekost ?? 0} kr/t, bare i innprisen`, mengde: `${r1(knivMin)} min`, inn: knivMin / 60 * (s.summaTimekost ?? 0), ut: 0, type: "maskin" });
   const arbeid: { navn: string; min: number }[] = [
     { navn: `Hente plate (${j.plater.length} stk)`, min: (s.plateHentMin ?? 5) },
     { navn: `Rengjøring og foliering (${t.printM2.toFixed(2)} m²)`, min: s.appliseringOppstartMin + s.appliseringMinPerM2 * t.printM2 },
