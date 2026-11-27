@@ -21,6 +21,7 @@ import { prisFres, STD_SATSER, type FresSatser } from "./frespris.ts";
 export const FRES_GEO = {
   platekant: 8,       // fresebane til platekant
   kappMinRest: 400,   // kapp resten av platen bare naar den er lengre enn dette
+  restBrukMm: 300,    // resten av bredden er en brukbar plate fra dette, og kappes av paa langs (Eirik 27.11.2026)
   klaring: 8,         // mellom fresebaner, og fra fresebane til regmerke
   regR: 3,            // regmerke, 6 mm sirkel
   regSide: 6,         // regmerkene ut fra motivets sidekant
@@ -166,6 +167,8 @@ export interface PlateUtlegg {
   tekstStr?: number;
   /** rett kapp paa tvers av platen etter siste element, saa resten blir en ren plate (Eirik 27.11.2026) */
   kapp?: { x: number; y0: number; y1: number };
+  /** rett kapp paa langs naar resten av bredden er brukbar: den gaar tilbake paa lager og betales ikke av kunden */
+  kappL?: { y: number; x0: number; x1: number };
 }
 export interface FresJobb {
   /** gruppe: print rundt de fargede elementene. plateprint: hele utlegget printes per plate.
@@ -1121,6 +1124,11 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
     if (g && thru) { const gm = ut.merker.map(([x]) => x); if (gm.length) xs.push(Math.max(...gm) + FRES_GEO.regR + FRES_GEO.thruUtenfor); }
     const kx = Math.max(...xs) + FRES_GEO.klaring;
     if (b.plate.lengde - kx > FRES_GEO.kappMinRest) ut.kapp = { x: kx, y0: -2, y1: b.plate.bredde + 2 };
+    // paa langs: er resten av bredden brukbar, kappes den av og gaar paa lager (Eirik 27.11.2026: 1010 x 200 paa
+    // Vikubond gir 800 mm brukbar rest, den skal ikke kunden betale for og ikke i bosset)
+    const ys = [...P.pl.map((q) => bbox(q.geo)[3]), ...(ut.thru ? [ut.thru[3]] : []), ...ut.merker.map(([, y]) => y + FRES_GEO.regR), ...(ut.soner ?? []).map((z) => z.y1)];
+    const ky = Math.max(...ys) + FRES_GEO.klaring;
+    if (b.plate.bredde - ky >= FRES_GEO.restBrukMm) ut.kappL = { y: ky, x0: -2, x1: ut.kapp ? ut.kapp.x : b.plate.lengde + 2 };
     return ut;
   });
   return {
@@ -1156,7 +1164,8 @@ export function fresTall(j: FresJobb, antall: number) {
     omkretsM: omkrets / 1000, utvendigM: utv / 1000, innvendigM: (omkrets - utv) / 1000,
     arealM2: areal / 1e6, objekter, oa: omkrets / 10 / (areal / 100),
     baner, utvBaner,
-    kappM: j.plater.reduce((s2, p) => s2 + (p.kapp ? (p.kapp.y1 - p.kapp.y0) / 1000 : 0), 0), kappBaner: j.plater.filter((p) => p.kapp).length,
+    kappM: j.plater.reduce((s2, p) => s2 + (p.kapp ? (p.kapp.y1 - p.kapp.y0) / 1000 : 0) + (p.kappL ? (p.kappL.x1 - p.kappL.x0) / 1000 : 0), 0),
+    kappBaner: j.plater.reduce((a, p) => a + (p.kapp ? 1 : 0) + (p.kappL ? 1 : 0), 0),
     printM2: printAreal / 1e6, printRuter, folieM2: folieAreal / 1e6, folieM2PerFarge: folie, feltM2: feltAreal / 1e6,
     plater: j.plater.map((p) => ({ lengde: p.brukt[0], hoyde: p.brukt[1], elementer: p.plasseringer.length })),
   };

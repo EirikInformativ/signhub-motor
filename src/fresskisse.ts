@@ -165,7 +165,7 @@ function arbeid(b: FresBestilling, j: FresJobb): string[] {
     if (pr.length < j.plater.length) steg.push("Fres resten av platene (uten print og regmerker).");
   } else steg.push(j.plater.length > 1 ? "Fres platene." : "Fres platen.");
   if (b.fals) steg.push("Bytt til V-fres og fres falsen (18 000 rpm).");
-  if (j.plater.some((p) => p.kapp)) steg.push("Kapp-linjen freses til slutt. Resten av platen går tilbake på lager.");
+  if (j.plater.some((p) => p.kapp || p.kappL)) steg.push("Kapp-linjene freses til slutt. Restene av platen går tilbake på lager.");
   if (j.skiltForm?.bukk) steg.push(`Buk platen langs innhukene (${j.skiltForm.bukk.antall === 2 ? "to sider" : "én side"}, ${j.skiltForm.bukk.mm} mm fra kanten).`);
   if (j.lag) steg.push("Skjær lagfilene, luk og legg fargene oppå etter fresingen, innenfor ytterkanten.");
   steg.push("Kvalitetssikre, rydd og pakk.");
@@ -232,12 +232,13 @@ export async function byggProduksjonsskisse(b: FresBestilling, j: FresJobb, file
     }
     for (const [mx, my] of p.merker) page.drawCircle({ x: X(mx), y: 595 - Y(my), size: Math.max(1, 3 * s), color: INK });
     if (p.kapp) Lj(t, [X(p.kapp.x), Y(p.kapp.y0)], [X(p.kapp.x), Y(p.kapp.y1)], 0.8, RED, [4, 3]);
+    if (p.kappL) Lj(t, [X(p.kappL.x0), Y(p.kappL.y)], [X(p.kappL.x1), Y(p.kappL.y)], 0.8, RED, [4, 3]);
     maalH(t, x, X(p.brukt[0]), oy - 8, komma(p.brukt[0]), 8);
     maalV(t, Y(p.brukt[1]), Y(0), X(PL) + 6, komma(p.brukt[1]), 8);
     T(t, x, bunn + 13, `Plate ${k + 1}${n > 1 ? `, ${n} stk` : ""}`, "bold", 9.5);
     x += PL * s + gap;
   }
-  T(t, LM, bunn + 27, `Grønt: ${j.vei === "summa" ? "knivlinje" : j.vei === "helplate" ? "platekant" : "fresebane"}${j.plater.some((p) => p.kapp) ? ", rødt stiplet: kapp" : ""}. Platen ${PL} x ${PB} mm, målene er utlegget på platen.`, "reg", 8, GREY);
+  T(t, LM, bunn + 27, `Grønt: ${j.vei === "summa" ? "knivlinje" : j.vei === "helplate" ? "platekant" : "fresebane"}${j.plater.some((p) => p.kapp || p.kappL) ? ", rødt stiplet: kapp" : ""}. Platen ${PL} x ${PB} mm, målene er utlegget på platen.`, "reg", 8, GREY);
   // hoeyre kolonne
   const kx = RM - KOL;
   T(t, kx, top + 4, "Ferdig logo", "bold", 11);

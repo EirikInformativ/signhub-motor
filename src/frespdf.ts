@@ -311,6 +311,7 @@ export async function byggFresefil(j: FresJobb, plateNr: number, platenavn: stri
   const falsGeo: MultiPoly = fals ? p.plasseringer.flatMap((q) => buffer(q.geo.map((pg) => [pg[0]]), FALS_OFFSET_MM).map((pg) => [pg[0]])) : [];
   let [x0, y0, x1, y1] = bbox(falsGeo.length ? [...alle, ...falsGeo] : alle);
   if (p.kapp) { x1 = Math.max(x1, p.kapp.x); y0 = Math.min(y0, p.kapp.y0); y1 = Math.max(y1, p.kapp.y1); }
+  if (p.kappL) { x0 = Math.min(x0, p.kappL.x0); x1 = Math.max(x1, p.kappL.x1); y1 = Math.max(y1, p.kappL.y); }
   for (const [x, y] of p.merker) { x0 = Math.min(x0, x - 3); y0 = Math.min(y0, y - 3); x1 = Math.max(x1, x + 3); y1 = Math.max(y1, y + 3); }
   const h = 0.25 / PT;
   x0 -= h; y0 -= h; x1 += h; y1 += h;
@@ -324,7 +325,7 @@ export async function byggFresefil(j: FresJobb, plateNr: number, platenavn: stri
   if (hull) lag.push(["Fres innvendig", strek + hull + "S\n"]);
   if (falsGeo.length) lag.push(["Fals", strek + ringOps(falsGeo, true) + "S\n"]);
   // rett kapp paa tvers, saa resten av platen blir en ren plate
-  if (p.kapp) lag.push(["Fres kapp", strek + `${f(p.kapp.x)} ${f(p.kapp.y0)} m ${f(p.kapp.x)} ${f(p.kapp.y1)} l S\n`]);
+  if (p.kapp || p.kappL) lag.push(["Fres kapp", strek + (p.kapp ? `${f(p.kapp.x)} ${f(p.kapp.y0)} m ${f(p.kapp.x)} ${f(p.kapp.y1)} l S\n` : "") + (p.kappL ? `${f(p.kappL.x0)} ${f(p.kappL.y)} m ${f(p.kappL.x1)} ${f(p.kappL.y)} l S\n` : "")]);
   const refs = lag.map(([n]) => ocg(doc, n));
   let s = "";
   lag.forEach(([, ops], i) => { s += `/OC /L${i} BDC\nq ${f(PT)} 0 0 ${f(PT)} ${f(-x0 * PT)} ${f(-y0 * PT)} cm\n${ops}Q\nEMC\n`; });
@@ -369,6 +370,7 @@ export async function byggFresFiler(b: FresBestilling, j: FresJobb): Promise<Fre
       beskrivelse: `${p.plasseringer.length} elementer, ${p.brukt[0].toFixed(0)} x ${p.brukt[1].toFixed(0)} mm av platen` +
         (b.fals ? `. Fals 1 mm utenfor ytterkanten (eget lag)` : "") +
         (p.kapp ? `. Kapp på tvers ved ${p.kapp.x.toFixed(0)} mm, rest ${(b.plate.lengde - p.kapp.x).toFixed(0)} mm` : "") +
+        (p.kappL ? `. Kapp på langs ved ${p.kappL.y.toFixed(0)} mm, rest ${(b.plate.bredde - p.kappL.y).toFixed(0)} mm bred til lager` : "") +
         (p.soner?.length ? `. Folie før fresing: ${p.soner.map((z) => feltTekst(z, b.folieKoder?.[z.farge] ?? z.farge)).join("; ")}` : "") });
   }
   for (const f of j.lag?.filer ?? []) filer.push({ navn: f.navn, data: f.data, beskrivelse: "Folie oppå, lagvis: skjæres i utskåret folie-motoren og legges på etter fresingen" } as any);

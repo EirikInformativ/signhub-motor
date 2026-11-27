@@ -54,11 +54,12 @@ export interface FresSatser {
  * 12 304 kr/mnd = 147 648 kr/aar) pluss anslag verktoey 15 000, vedlikehold
  * 15 000, stroem 5 000, forsikring 3 000 = 185 648 kr/aar. Eirik 27.11.2026: vaer mer
  * pessimistisk paa timene enn 1 time per dag (230 t): 175 t/aar (ca. 45 min per arbeidsdag)
- * = 1 061 kr/t, rundet til 1 060.
+ * = 1 061 kr/t. Eirik 27.11.2026 kveld: naar alle plateskilt freses, gaar fresen ca. 2 timer per
+ * arbeidsdag vi er paa jobb. 230 dager (som foer) x 2 t = 460 t/aar: 185 648 / 460 = 404 kr/t.
  */
 export const STD_SATSER: FresSatser = {
   plateInnprisM2: 625.92,
-  maskinTimekost: 1060,
+  maskinTimekost: 404,
   arbeidTimekost: 561,
   paaslagPlate: 3.0,             // Eirik 27.11.2026: 150 %, saa 300 % (store logoer bærer mer, smaa nesten ikke)
   paaslagRest: 0.3,
@@ -115,11 +116,13 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
   const linjer: PrisLinje[] = [];
   // plate: brukt lengde x full bredde, resten av bredden med lavere paaslag
   j.plater.forEach((pl, i) => {
-    const L = Math.ceil(pl.brukt[0] / 10) * 10, Hb = Math.min(p.bredde, Math.ceil(pl.brukt[1] / 10) * 10);
+    const L = Math.ceil(pl.brukt[0] / 10) * 10, Hb = Math.min(p.bredde, Math.ceil((pl.kappL ? pl.kappL.y : pl.brukt[1]) / 10) * 10);
     const a = (L * Hb) / 1e6, rest = (L * (p.bredde - Hb)) / 1e6;
     const tag = j.plater.length > 1 ? ` ${i + 1}` : "";
     linjer.push({ navn: `Plate${tag}`, detalj: `${L} x ${Hb} mm`, mengde: `${a.toFixed(3)} m²`, inn: a * s.plateInnprisM2, ut: a * s.plateInnprisM2 * (1 + s.paaslagPlate), type: "material" });
-    if (rest > 0.0005) linjer.push({ navn: `Plate${tag}, resten av bredden`, detalj: `${L} x ${p.bredde - Hb} mm`, mengde: `${rest.toFixed(3)} m²`, inn: rest * s.plateInnprisM2, ut: rest * s.plateInnprisM2 * (1 + s.paaslagRest), type: "material" });
+    // brukbar rest paa langs (Eirik 27.11.2026): kappes av og gaar paa lager, kunden betaler ikke for den
+    if (pl.kappL && rest > 0.0005) linjer.push({ navn: `Plate${tag}, resten av bredden`, detalj: `${L} x ${p.bredde - Hb} mm, kappes av og går på lager`, mengde: `${rest.toFixed(3)} m²`, inn: 0, ut: 0, type: "material" });
+    else if (rest > 0.0005) linjer.push({ navn: `Plate${tag}, resten av bredden`, detalj: `${L} x ${p.bredde - Hb} mm`, mengde: `${rest.toFixed(3)} m²`, inn: rest * s.plateInnprisM2, ut: rest * s.plateInnprisM2 * (1 + s.paaslagRest), type: "material" });
   });
   if (t.printM2 > 0) {
     // samme prinsipp som platekapp (Eirik 27.11.2026): brukt lengde av rullen x brukt bredde til full pris,
