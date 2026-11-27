@@ -617,9 +617,14 @@ export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
       const [x0, y0, x1, y1] = bbox(union(...printet.map((d) => d.geo)));
       const plass = Math.min(Math.max(x1 - x0, y1 - y0) + 40, Math.min(x1 - x0, y1 - y0) + 40);
       const passer = Math.max(x1 - x0, y1 - y0) + 40 <= b.plate.lengde && Math.min(x1 - x0, y1 - y0) + 40 <= b.plate.bredde;
-      if (gr.length > 1 || !passer) {
+      // flere eksemplarer: alle printede elementer paa en plate i ett printoppsett med fem regmerker,
+      // ikke fem regmerker per logo (Eirik 27.11.2026)
+      const flere = (b.antall ?? 1) > 1;
+      if (gr.length > 1 || !passer || flere) {
         modus = "plateprint";
-        adv.push(gr.length > 1 ? "Flere elementer printes: printet følger utlegget, én printfil per plate." : "Printdelen er for stor til å ligge samlet: printet følger utlegget, én printfil per plate.");
+        adv.push(gr.length > 1 ? "Flere elementer printes: printet følger utlegget, én printfil per plate."
+          : !passer ? "Printdelen er for stor til å ligge samlet: printet følger utlegget, én printfil per plate."
+          : "Flere eksemplarer: alle printede elementer på en plate ligger i ett printoppsett med fem regmerker, én printfil per plate.");
       }
       void plass;
     } else if (folieDeler.length) modus = "folie";

@@ -161,6 +161,18 @@ const prU = prisFres(hI, plate, { antall: 1, fals: false });
 sjekk(prF.maskinMin > prU.maskinMin, `fals gir mer maskintid (${prU.maskinMin.toFixed(1)} til ${prF.maskinMin.toFixed(1)} min)`);
 const ned = prU.linjer.find((l) => l.navn === "Maskintid nedsenking");
 sjekk(!!ned && Math.abs(prU.tall.baner * 10 / 60 - parseFloat(ned!.mengde)) < 0.1, `nedsenking 10 s per bane (${ned?.detalj}, ${ned?.mengde})`);
+// flere eksemplarer med print: ett printoppsett med fem regmerker per plate, ikke per logo (Eirik 27.11.2026)
+{
+  const Lk = await lesDeler(b.pdf, 1000);
+  const ik = [...Lk.grupper].sort((a, c) => a.deler.length - c.deler.length)[0];
+  const dvk: Record<number, "print" | "ingen"> = {}; for (const d of Lk.deler) dvk[d.id] = ik.deler.includes(d.id) ? "print" : "ingen";
+  const jk = await planleggFres({ ...b, breddeMm: 1000, antall: 6, plateFarge: "#FFFFFF", delValg: dvk } as any);
+  const fk = await byggFresFiler({ ...b, breddeMm: 1000, antall: 6, plateFarge: "#FFFFFF", delValg: dvk } as any, jk);
+  const medPrint = jk.plater.filter((p) => p.merker.length);
+  const ikoner = jk.plater.reduce((s2, p) => s2 + p.plasseringer.filter((q) => ik.deler.includes(q.del)).length, 0);
+  sjekk(jk.modus === "plateprint" && medPrint.every((p) => p.merker.length === 5) && fk.filter((f) => f.navn.includes("Print")).length === medPrint.length && ikoner === 6,
+    `6 stk med printet ikon: ${medPrint.length} printfil(er) med 5 regmerker hver, ${ikoner} ikoner (${jk.modus})`);
+}
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");
 }
