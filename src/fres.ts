@@ -460,6 +460,15 @@ export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
     const s: [number, number] = [pl.length, sx * sy];
     if (!best || s[0] < best.s[0] || (s[0] === best.s[0] && s[1] < best.s[1])) best = { s, pl };
   }
+  // siste plate prises etter brukt lengde over hele bredden: legg den om med kortest lengde
+  if (best!.pl.length > 1) {
+    const siste = best!.pl[best!.pl.length - 1];
+    const idx2 = siste.pl.map((q) => brikker.findIndex((b2) => b2.del === q.del && b2.kopi === q.kopi));
+    if (idx2.every((i) => i >= 0)) {
+      const ny = legUt(brikker, [...idx2].sort((a, c) => brikker[c].ar - brikker[a].ar), 0, b.plate);
+      if (ny.length === 1 && ny[0].maxX < siste.maxX - 0.5) best!.pl[best!.pl.length - 1] = ny[0];
+    }
+  }
   const plater: PlateUtlegg[] = best!.pl.map((P) => {
     const alle = P.pl.map((p) => p.geo);
     const [, , mx, my] = bbox(union(...alle));

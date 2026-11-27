@@ -25,6 +25,7 @@ export interface FresSatser {
   tomgangFaktor: number;           // luftkutt, inn- og utkjoering
   falsMmPerS: number;
   printTrapp: [number, number][];  // [fra m2, kr/m2] utpris (110100)
+  printMinM2: number;              // minstedebitering i print-kalkulatoren
   printInnprisM2: number;
   oppstartPrintUt: number;         // 270100
   oppstartPrintInn: number;
@@ -54,9 +55,11 @@ export const STD_SATSER: FresSatser = {
   betjeningAndel: 0.25,
   tomgangFaktor: 1.1,
   falsMmPerS: 45,
-  printTrapp: [[0, 951.7], [1, 856.5], [5, 571.0], [25, 475.9], [50, 428.3]],
-  printInnprisM2: 120,
-  oppstartPrintUt: 390,
+  // print-kalkulatoren 110100 ved 1 m2 (priskontroll 16.11.2026): raa innpris 272, utpris 653
+  printTrapp: [[0, 653]],
+  printMinM2: 1,
+  printInnprisM2: 272,
+  oppstartPrintUt: 395,
   oppstartPrintInn: 260,
   overhead: 1.5,
 };
@@ -84,8 +87,10 @@ export function prisFres(j: FresJobb, p: { pass: number; mmPerS: number; bredde:
     if (rest > 0.0005) linjer.push({ navn: `Plate${tag}, resten av bredden`, detalj: `${L} x ${p.bredde - Hb} mm`, mengde: `${rest.toFixed(3)} m²`, inn: rest * s.plateInnprisM2, ut: rest * s.plateInnprisM2 * (1 + s.paaslagRest), type: "material" });
   });
   if (t.printM2 > 0) {
-    const trinn = [...s.printTrapp].sort((a, b) => a[0] - b[0]).filter(([fra]) => t.printM2 >= fra).pop() ?? s.printTrapp[0];
-    linjer.push({ navn: "Print 3165-215", detalj: `${trinn[1]} kr/m² (trinn fra ${trinn[0]} m²)`, mengde: `${t.printM2.toFixed(3)} m²`, inn: t.printM2 * s.printInnprisM2, ut: t.printM2 * trinn[1], type: "material" });
+    const m2 = Math.max(t.printM2, s.printMinM2 ?? 0);
+    const trinn = [...s.printTrapp].sort((a, b) => a[0] - b[0]).filter(([fra]) => m2 >= fra).pop() ?? s.printTrapp[0];
+    const min = m2 > t.printM2 ? `, minst ${s.printMinM2} m²` : "";
+    linjer.push({ navn: "Print 3165-215", detalj: `${trinn[1]} kr/m² (110100${min})`, mengde: `${m2.toFixed(3)} m²`, inn: m2 * s.printInnprisM2, ut: m2 * trinn[1], type: "material" });
     linjer.push({ navn: "Oppstart print", detalj: "270100", mengde: "1", inn: s.oppstartPrintInn, ut: s.oppstartPrintUt, type: "material" });
   }
   // maskintid
