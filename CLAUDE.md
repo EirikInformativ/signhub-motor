@@ -83,6 +83,8 @@ Kilden ligger i `src/`, testene i `test/`. Stiene under er relative til `src/`.
 | skisse.ts, skisse_kunde.ts, skisselayout.ts | kundeskisse i A4 |
 | assets.ts | disclaimer og vannmerke som base64 |
 | tekstkurver.ts | levende tekst i bilskissen skrives om til baner i innholdsstroemmen |
+| fres*.ts | fresemotoren (MultiCam): utlegg, fres- og printfiler, pris for utfreste skilt og plateskilt |
+| skilt.ts, skiltflate.ts | skiltinngangen for SignHub (140100 Plateskilt, 140300 Utfrest skilt): prisSkilt, lagSkiltFiler, satser fra databaseradene |
 | fontglyf.ts, fontdata.ts | glyfomriss fra innebygd CFF og TrueType, og navnetabellene (data fra pdf.js) |
 
 `prompt-claude-code-martine.md` er fasiten for hvordan separeringen og den
@@ -129,13 +131,15 @@ Testene leser testfilene med relative stier og må kjøres fra `test/`:
     npx tsx tettark.ts    # dyr folie ut av oppsettet naar det loenner seg
     npx tsx lakkbil.ts    # lakkert bil i kuloer, skalert ark, klipp, bilder, tekst under logo
     npx tsx tekstkurver.ts # levende tekst blir kurver fra innebygd font, ellers meldes den
+    npx tsx frestest.ts    # fresemotoren: utfreste skilt og plateskilt (ca. 2 min)
+    npx tsx skilttest.ts   # skiltinngangen for SignHub: samme pris som skiltkalkulatoren
 
 Fasit på `mf.pdf` (Martine Finsås, det vanskeligste tilfellet vi har):
 
     mftest    lilla 35,9 %   hvit 21,1 %   sort 43,0 %
     mflag     lag 0 lilla, lag 1 hvit, lag 2 sort   (øverst først)
     mfjobb    primær 751-040 (lilla), tynneste detalj 0,85 mm, kritisk
-              tre ark, 660 x 551 mm
+              tre ark, 660 x 528 mm (var 551 i eldre fasit; main 17.11 gir 528)
               (0,85 mm er en harfin bit etter lagdelingen. Den fjernes ikke
               lenger, se «Motoren fjerner aldri noe» under. For 16.11.2026
               ble den fjernet, og fasit var 3,14 mm.)
