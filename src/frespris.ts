@@ -123,7 +123,8 @@ export const STD_SATSER: FresSatser = {
   printInnprisM2: 272,
   // SignHub 28.11.2026: 810600 Oracal 3165 G RA 38,73, 830100 Oraguard 215 45,44, blekk_sats 10, min_m2 1, operasjonene
   // Laminering maskin 20, Laminering manuell 8 + 2/m² (til 5,5 lm), Rulle opp 3 + 1/m², Summaskjæring thru 4 + 1/m²
-  print110100: { folieM2: 38.73, laminatM2: 45.44, blekkM2: 10, minM2: 1, lamMaskinMin: 20, lamManuellMin: 8, lamManuellPerM2: 2, lamManuellMaksLm: 5.5, rulleOppMin: 3, rulleOppPerM2: 1, summaThruMin: 4, summaThruPerM2: 1 },
+  print110100: { folieM2: 38.73, laminatM2: 45.44, blekkM2: 10, minM2: 0,   // Eirik 27.11.2026: ingen minstedebitering på print (110100 har 1 m²)
+    lamMaskinMin: 20, lamManuellMin: 8, lamManuellPerM2: 2, lamManuellMaksLm: 5.5, rulleOppMin: 3, rulleOppPerM2: 1, summaThruMin: 4, summaThruPerM2: 1 },
   folieInnprisM2: 0,
   paaslagFolie: 1.5,
   oppstartPrintUt: 395,
