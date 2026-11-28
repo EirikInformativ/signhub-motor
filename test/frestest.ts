@@ -5,7 +5,7 @@ import { planleggFres, FRES_GEO } from "../src/fres.ts";
 import { byggFresFiler as byggAlle } from "../src/frespdf.ts";
 // produksjonsfilene; korrektur og produksjonsskisse proeves for seg nederst
 const byggFresFiler = async (...a: Parameters<typeof byggAlle>) => (await byggAlle(...a)).filter((f) => !/_Korrektur_|_Produksjonsskisse_/.test(f.navn));
-import { prisFres, STD_SATSER, printRull, avslutningMin } from "../src/frespris.ts";
+import { prisFres, STD_SATSER, printRull, avslutningMin, print110100Ut } from "../src/frespris.ts";
 import { somPlateskilt, artboard, strekk, planleggSkilt, delPlan } from "../src/fresskilt.ts";
 import { PDFDocument as PD, rgb as RGB } from "pdf-lib";
 import { arealMp, buffer, diff, avstand, union, bbox } from "../src/fresgeo.ts";
@@ -409,6 +409,8 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
   sjekk(gl.dgMaal!.gulv === true && Math.abs(gl.dg) < 1e-9, "gulvet: DG med overhead blir aldri negativ");
   {
     const a = [1, 10, 20, 100].map(n => avslutningMin(STD_SATSER, n));
+    const u = [0.5, 3, 60].map(m => print110100Ut(m, 100, STD_SATSER).kr.toFixed(0));
+    sjekk(u.join(",") === "360,482,343", `print-utpris som 110100: trapp 308,2/452,2/287,2 % x materialmultiplikator 0,845 (${u.join(",")})`);
     sjekk(a.join(",") === "5.5,10,15,15", `avslutning 5 min fast + 0,5 per skilt, tak 15 (${a.join(",")})`);
   }
 }
