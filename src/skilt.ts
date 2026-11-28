@@ -1,0 +1,233 @@
+// Skiltinngangen for SignHub (Fase 7 steg 1, Eirik 28.11.2026): 140100 Plateskilt og 140300 Utfrest skilt.
+// SignHub sender radene slik de ligger i databasen (kilder). Her gjøres de om til satsene fresemotoren
+// regner med, og alt som mangler meldes i `mangler`. Ingen tall ligger fast her: mangler en sats,
+// regnes ingen pris, og SignHub viser rødt varsel (regelen fra produktkalkulatorene).
+import { planleggFres as planlegg, lesDeler, type FresBestilling, type FresJobb, type SkiltForm } from "./fres.ts";
+import { planleggSkilt, somPlateskilt } from "./fresskilt.ts";
+import { byggFresFiler, type FresFil } from "./frespdf.ts";
+import { prisFres, STD_SATSER, type FresSatser, type FresPris } from "./frespris.ts";
+import { tomtSkilt } from "./skiltflate.ts";
+
+/** Radene fra SignHub-databasen, uendret. */
+export interface SkiltKilder {
+  /** pris_config.skilt på 140300 Utfrest skilt (felles for 140100 og 140300) */
+  oppsett: Record<string, any> | null | undefined;
+  /** timeprisen produksjonen regnes med (høyeste av 860100 og 860300, som plateskilt-operasjonene) */
+  timepris: number;
+  /** overheadfaktoren fra økonomiinnstillingene, bare til DG */
+  overhead: number;
+  /** machines-radene (MultiCam 3304, Summa F1612, Canon Colorado 1650) */
+  maskiner: any[];
+  /** operasjoner-radene */
+  operasjoner: any[];
+  /** print 110100: printmedie og laminat (komponentvarer), produkt_kalkulator-raden, volumtrappen og pris_config */
+  print: { printmedie: any; laminat: any; kalkulator: any; trapp: any[]; prisConfig: any };
+  /** 270100 Oppstart print: arbeidstid_config på produkt_kalkulator-raden */
+  oppstartPrint: any;
+}
+
+export interface SkiltBestilling {
+  type: "plate" | "utfrest";
+  /** utfrest: logoen (PDF/AI). plate: valgfri, uten fil er skiltet en flate på bredde x høyde */
+  pdf?: Uint8Array;
+  breddeMm: number;
+  /** plate uten fil: høyden. Ellers følger høyden av fila */
+  hoydeMm?: number;
+  antall: number;
+  /** komponentvare-raden for platen (kategori Plater) */
+  plate: any;
+  /** utfrest: print på elementene (ellers platens farge) */
+  print?: boolean;
+  hull?: { antall: number; type: "skrue" | "avstand" };
+  radius?: number;
+  bukk?: { antall: 1 | 2; akse: "topp-bunn" | "venstre-hoyre"; mm: number };
+  fals?: boolean;
+  ordrenr?: string;
+  produkt?: string;
+  kilder: SkiltKilder;
+}
+
+export interface SkiltPris {
+  ok: boolean;
+  mangler: string[];
+  advarsler: string[];
+  utpris: number; innpris: number; innprisOverhead: number; dg: number;
+  utprisPerStk: number; innprisPerStk: number;
+  vei: string; plater: number;
+  linjer: FresPris["linjer"]; arbeid: FresPris["arbeid"];
+}
+
+const tall = (v: any) => (v === null || v === undefined || v === "" ? NaN : Number(v));
+const ok = (v: number) => Number.isFinite(v) && v >= 0;
+
+function op(ops: any[], navn: RegExp) { return ops.find((o) => o && o.aktiv !== false && navn.test(String(o.navn ?? ""))); }
+
+/** Satsene fresemotoren regner med, bygget av databaseradene. Felt i `oppsett` som mangler, meldes. */
+export function skiltSatser(k: SkiltKilder): { satser: FresSatser | null; mangler: string[] } {
+  const mangler: string[] = [];
+  const o = (k.oppsett ?? {}) as Record<string, any>;
+  if (!k.oppsett) mangler.push("skilt-oppsettet (pris_config.skilt på 140300)");
+  const s: any = {};
+  // fra skilt-oppsettet: alt som bare gjelder fres og skilt
+  const FRA_OPPSETT = ["paaslagPlate", "paaslagRest", "paaslagMaskin", "paaslagArbeid", "oppstartMin", "avslutningMin",
+    "avslutningFastMin", "avslutningPerSkiltMin", "oppstartUt", "plateByttMin", "appliseringOppstartMin", "appliseringMinPerM2",
+    "haandteringMinPerObjekt", "haandteringMinPerOA", "betjeningAndel", "tomgangFaktor", "senkMm", "senkMmPerS", "falsMmPerS",
+    "bukkMinPerBukk", "plateHentMin", "summaMmPerS", "dgPlate1", "dgPlate2Fra", "dgPlate2", "dgPlate3Fra", "dgPlate3",
+    "dgMinOverhead", "printMaksMm", "paaslagFolie", "skjotGrenseKr", "lagOppstartMin", "lagMinPerStk", "printMinM2"] as const;
+  if (k.oppsett) for (const n of FRA_OPPSETT) { const v = tall(o[n]); if (ok(v)) s[n] = v; else mangler.push(`skilt-oppsett: ${n}`); }
+  if (k.oppsett) {
+    const r = Array.isArray(o.printRuller) ? o.printRuller.filter((x: any) => ok(tall(x?.rull)) && ok(tall(x?.maks))).map((x: any) => ({ rull: +x.rull, maks: +x.maks })) : [];
+    if (r.length) { s.printRuller = r; s.printRullMm = r[r.length - 1].rull; } else mangler.push("skilt-oppsett: printRuller");
+  }
+  s.folieInnprisM2 = ok(tall(o.folieInnprisM2)) ? tall(o.folieInnprisM2) : 0;   // bare innfarget folie, ikke brukt i steg 1
+  s.printInnprisM2 = 0;   // utgått, innprisen regnes som i 110100
+  // timepris og overhead
+  if (ok(tall(k.timepris)) && k.timepris > 0) s.arbeidTimekost = +k.timepris; else mangler.push("timepris (860100/860300)");
+  if (ok(tall(k.overhead)) && k.overhead > 0) s.overhead = +k.overhead; else mangler.push("overheadfaktor");
+  // maskinene
+  const m = (re: RegExp) => (k.maskiner ?? []).find((x) => re.test(`${x?.key ?? ""} ${x?.name ?? ""}`));
+  const tk = (x: any) => { const t = tall(x?.maskin_timekost); if (ok(t) && t > 0) return t;
+    const sum = [x?.leasing_per_aar, x?.avskrivning_per_aar, x?.forsikring_per_aar, x?.vedlikehold_per_aar, x?.strom_andel_kr_per_aar].map(tall).filter(ok).reduce((a, b) => a + b, 0);
+    const h = tall(x?.forventet_driftstimer_per_aar); return sum > 0 && h > 0 ? sum / h : NaN; };
+  const fres = m(/multicam|fres/i), summa = m(/summa/i), colorado = m(/colorado/i);
+  if (ok(tk(fres))) s.maskinTimekost = tk(fres); else mangler.push("maskinkost for fresen (MultiCam under Maskiner)");
+  if (ok(tk(summa))) s.summaTimekost = tk(summa); else mangler.push("maskinkost for Summa");
+  const cm2 = tall(colorado?.maskin_kost_per_m2);
+  if (ok(cm2)) s.coloradoKrPerM2 = cm2; else { const t = tk(colorado), kap = tall(colorado?.kapasitet_m2_per_time); if (ok(t) && kap > 0) s.coloradoKrPerM2 = t / kap; else mangler.push("maskinkost per m² for Colorado"); }
+  // operasjonene for hånd (samme som plateskilt-operasjonene)
+  const ops = k.operasjoner ?? [];
+  const hull = op(ops, /^hulling/i), avr = op(ops, /^avrunding/i), klipp = op(ops, /^klipping plate/i), rens = op(ops, /^rensk/i);
+  if (hull && ok(tall(hull.oppstart_min)) && ok(tall(hull.per_stk_min))) { s.hullOppstartMin = +hull.oppstart_min; s.hullMinPerHull = +hull.per_stk_min; } else mangler.push("operasjon Hulling");
+  if (avr && ok(tall(avr.oppstart_min)) && ok(tall(avr.per_stk_min))) { s.avrundOppstartMin = +avr.oppstart_min; s.avrundMinPerSkilt = +avr.per_stk_min; } else mangler.push("operasjon Avrunding hjørner");
+  if (klipp && ok(tall(klipp.oppstart_min)) && ok(tall(klipp.per_m_omkrets_min))) { s.klippOppstartMin = +klipp.oppstart_min; s.klippMinPerM = +klipp.per_m_omkrets_min; } else mangler.push("operasjon Klipping plate");
+  if (rens && ok(tall(rens.per_m_omkrets_min))) s.renskjaeringMinPerM = +rens.per_m_omkrets_min; else mangler.push("operasjon Renskjæring");
+  // print som 110100
+  const p = k.print ?? ({} as any);
+  const folie = tall(p.printmedie?.pris_per_m2), lam = p.laminat ? tall(p.laminat?.pris_per_m2) : 0, blekk = tall(p.kalkulator?.blekk_sats);
+  const ac = p.kalkulator?.arbeidstid_config ?? {};
+  const lamMaskin = op(ops, /^laminering maskin/i), lamMan = op(ops, /^laminering manuell/i), rulle = op(ops, /^rulle opp/i), thru = op(ops, /^summaskj/i);
+  const trapp = (p.trapp ?? []).map((t: any) => [tall(t.m2_fra), tall(t.paslag_prosent)] as [number, number]).filter((t: [number, number]) => ok(t[0]) && ok(t[1]));
+  const mm = p.prisConfig?.print?.material_multiplikator ?? {};
+  const pr = { folieM2: folie, laminatM2: lam, blekkM2: blekk, minM2: s.printMinM2,
+    lamMaskinMin: tall(lamMaskin?.oppstart_min), lamManuellMin: tall(lamMan?.oppstart_min), lamManuellPerM2: tall(lamMan?.per_m2_min),
+    lamManuellMaksLm: tall(ac.lam_manuell_max_lm), rulleOppMin: tall(rulle?.oppstart_min), rulleOppPerM2: tall(rulle?.per_m2_min),
+    summaThruMin: tall(thru?.oppstart_min), summaThruPerM2: tall(thru?.per_m2_min), trapp, matK: tall(mm.k), matGulv: tall(mm.gulv) };
+  for (const [n, v] of Object.entries(pr)) if (n !== "trapp" && n !== "minM2" && !ok(v as number)) mangler.push(`print 110100: ${n}`);
+  if (!trapp.length) mangler.push("print 110100: volumtrappen");
+  s.print110100 = pr;
+  if (ok(folie) && ok(lam)) s.printRestInnprisM2 = folie + lam;
+  // 270100 Oppstart print, regnet som oppstart-print-calc i SignHub
+  const op2 = k.oppstartPrint ?? {};
+  const rigg = tall(op2.oppstart_print_rigg_min), skift = tall(op2.oppstart_folieskifte_min), lm = tall(op2.oppstart_materialspill_lm),
+    br = tall(op2.oppstart_snitt_bredde_m), kr = tall(op2.oppstart_snitt_pris_kr_per_m2), pas = tall(op2.oppstart_paslag_pct);
+  if ([rigg, skift, lm, br, kr, pas].every(ok) && s.arbeidTimekost) {
+    s.oppstartPrintInn = (rigg + skift) / 60 * s.arbeidTimekost + lm * br * kr;
+    s.oppstartPrintUt = Math.round(s.oppstartPrintInn * (1 + pas / 100));
+  } else mangler.push("270100 Oppstart print");
+  s.plateInnprisM2 = 0;   // settes per plate i prisSkilt
+  return { satser: mangler.length ? null : (s as FresSatser), mangler };
+}
+
+/** Platen slik fresemotoren vil ha den (mm, lengste side først). */
+export function skiltPlate(rad: any): { plate: any; innprisM2: number; farge: string; mangler: string[] } {
+  const mangler: string[] = [];
+  const lb = tall(rad?.levert_bredde), ll = tall(rad?.levert_lengde);
+  const [a, b] = lb > 0 && ll > 0 ? [lb, ll] : [tall(rad?.bredde), tall(rad?.lengde)];
+  if (!(a > 0 && b > 0)) mangler.push(`platemål på ${rad?.varenr ?? "platen"}`);
+  const pass = tall(rad?.fres_pass), v = tall(rad?.fres_mm_per_s), fals = tall(rad?.fres_fals_mm_per_s);
+  if (!(pass > 0)) mangler.push(`fres: antall pass på ${rad?.varenr ?? "platen"}`);
+  if (!(v > 0)) mangler.push(`fres: mm/s på ${rad?.varenr ?? "platen"}`);
+  const pris = tall(rad?.pris_per_m2);
+  if (!(pris > 0)) mangler.push(`innpris på ${rad?.varenr ?? "platen"}`);
+  const navn = String(rad?.navn_velger || rad?.navn || "");
+  const farge = /sort/i.test(navn) ? "#1d1d1b" : /akryl|polycarb|klar/i.test(navn) ? "klar" : "#FFFFFF";
+  return { plate: { kode: String(rad?.varenr ?? ""), navn, lengde: Math.round(Math.max(a, b) * 1000), bredde: Math.round(Math.min(a, b) * 1000),
+    pass, mmPerS: v, falsMmPerS: fals > 0 ? fals : undefined }, innprisM2: pris, farge, mangler };
+}
+
+const lik = (a: string, b: string) => {
+  if (b === "klar" || !/^#/.test(a ?? "")) return false;
+  const h = (x: string) => [1, 3, 5].map((i) => parseInt(x.slice(i, i + 2), 16)); const p = h(a), q = h(b);
+  return Math.max(...p.map((v, i) => Math.abs(v - q[i]))) < 60;
+};
+
+interface Plan { b: FresBestilling; j: FresJobb; satser: FresSatser; plate: any; advarsler: string[] }
+
+async function planlegg2(x: SkiltBestilling): Promise<Plan | { mangler: string[] }> {
+  const { satser, mangler } = skiltSatser(x.kilder);
+  const pl = skiltPlate(x.plate);
+  const alle = [...mangler, ...pl.mangler];
+  const antall = Math.max(1, Math.round(Number(x.antall) || 1));
+  if (!(x.breddeMm > 0)) alle.push("bredde");
+  if (x.type === "utfrest" && !x.pdf) alle.push("logofil");
+  if (x.type === "plate" && !x.pdf && !(Number(x.hoydeMm) > 0)) alle.push("høyde");
+  if (alle.length || !satser) return { mangler: alle };
+  const s: FresSatser = { ...satser, plateInnprisM2: pl.innprisM2 };
+  const advarsler: string[] = [];
+  const skiltForm: SkiltForm = {};
+  if (x.radius && x.radius > 0) skiltForm.radius = x.radius;
+  if (x.hull && x.hull.antall > 0) skiltForm.hull = { antall: x.hull.antall, type: x.hull.type };
+  if (x.bukk) skiltForm.bukk = x.bukk;
+  const felles = { breddeMm: x.breddeMm, plate: pl.plate, ordrenr: x.ordrenr || "ORDRENR", produkt: x.produkt || (x.type === "plate" ? "Skilt" : "Logo"),
+    foliekode: "3165-215", antall, fals: !!x.fals, satser: s, plateFarge: pl.farge } as any;
+  let b: FresBestilling, j: FresJobb;
+  if (x.type === "plate") {
+    const pdf = x.pdf ? await somPlateskilt(x.pdf) : await tomtSkilt(x.breddeMm, Number(x.hoydeMm));
+    const L = await lesDeler(pdf.slice(0), 1000);
+    const delValg = Object.fromEntries(L.grupper.flatMap((g: any) => g.deler).map((id: number) => [id, "print"]));
+    b = { ...felles, pdf, plateskilt: true, skiltForm: Object.keys(skiltForm).length ? skiltForm : undefined, delValg };
+    j = await planleggSkilt(b);
+  } else {
+    const pdf = x.pdf!;
+    const L: any = await lesDeler(pdf.slice(0), 1000);
+    const delValg: Record<number, "print" | "ingen"> = {};
+    for (const g of L.grupper) for (const id of g.deler) {
+      const d = L.deler[id]; const somPlate = !d.flerfarget && lik(d.farge, pl.farge);
+      delValg[id] = somPlate ? "ingen" : x.print ? "print" : "ingen";
+      if (!somPlate && !x.print) advarsler.push("Logoen har farger som ikke er platens farge, og print er av. De delene blir platens farge.");
+    }
+    b = { ...felles, pdf, delValg };
+    j = await planlegg(b);
+  }
+  return { b, j, satser: s, plate: pl.plate, advarsler: [...new Set(advarsler)] };
+}
+
+/** Prisen på én skiltlinje. Mangler noe i databasen, er ok false og prisen 0. */
+export async function prisSkilt(x: SkiltBestilling): Promise<SkiltPris> {
+  const tom = (mangler: string[], advarsler: string[] = []): SkiltPris => ({ ok: false, mangler, advarsler, utpris: 0, innpris: 0, innprisOverhead: 0, dg: 0,
+    utprisPerStk: 0, innprisPerStk: 0, vei: "", plater: 0, linjer: [], arbeid: [] });
+  try {
+    const p = await planlegg2(x);
+    if ("mangler" in p) return tom(p.mangler);
+    const antall = p.b.antall ?? 1;
+    const r = prisFres(p.j, p.plate, { antall, fals: !!x.fals }, p.satser);
+    return { ok: true, mangler: [], advarsler: [...p.advarsler, ...((p.j as any).advarsler ?? [])],
+      utpris: r.utpris, innpris: r.innpris, innprisOverhead: r.innprisOverhead, dg: r.dg,
+      utprisPerStk: r.utpris / antall, innprisPerStk: r.innpris / antall,
+      vei: String((p.j as any).vei ?? (x.type === "plate" ? "skilt" : "fres")), plater: p.j.plater.length, linjer: r.linjer, arbeid: r.arbeid };
+  } catch (e: any) {
+    const m = String(e?.message ?? e);
+    if (/SweepLine|segment #|undefined|null|TypeError/i.test(m)) { console.error("Skiltmotoren, intern feil:", e); return tom([], ["Motoren klarte ikke å regne ut dette skiltet. Prøv en litt annen bredde, eller send fila til Eirik."]); }
+    return tom([], [m]);
+  }
+}
+
+/** Produksjonsfilene for én skiltlinje (print, fres, produksjonsskisse og korrektur). */
+export async function lagSkiltFiler(x: SkiltBestilling): Promise<{ filer: FresFil[]; pris: SkiltPris }> {
+  const p = await planlegg2(x);
+  if ("mangler" in p) throw new Error(`Mangler i oppsettet: ${p.mangler.join(", ")}`);
+  const filer = await byggFresFiler(p.b, p.j);
+  return { filer, pris: await prisSkilt(x) };
+}
+
+/** Standardsatsene fra skiltkalkulatoren Eirik godkjente 28.11.2026, til å fylle pris_config.skilt første gang. */
+export function skiltOppsettStandard(): Record<string, any> {
+  const s: any = STD_SATSER;
+  const n = ["paaslagPlate", "paaslagRest", "paaslagMaskin", "paaslagArbeid", "oppstartMin", "avslutningMin", "avslutningFastMin", "avslutningPerSkiltMin",
+    "oppstartUt", "plateByttMin", "appliseringOppstartMin", "appliseringMinPerM2", "haandteringMinPerObjekt", "haandteringMinPerOA", "betjeningAndel",
+    "tomgangFaktor", "senkMm", "senkMmPerS", "falsMmPerS", "bukkMinPerBukk", "plateHentMin", "summaMmPerS", "dgPlate1", "dgPlate2Fra", "dgPlate2",
+    "dgPlate3Fra", "dgPlate3", "dgMinOverhead", "printMaksMm", "paaslagFolie", "skjotGrenseKr", "lagOppstartMin", "lagMinPerStk", "printRuller"];
+  const o: any = Object.fromEntries(n.map((k) => [k, s[k]]));
+  o.printMinM2 = 0;
+  return o;
+}
