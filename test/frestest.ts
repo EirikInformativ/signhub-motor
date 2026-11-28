@@ -5,7 +5,7 @@ import { planleggFres, FRES_GEO } from "../src/fres.ts";
 import { byggFresFiler as byggAlle } from "../src/frespdf.ts";
 // produksjonsfilene; korrektur og produksjonsskisse proeves for seg nederst
 const byggFresFiler = async (...a: Parameters<typeof byggAlle>) => (await byggAlle(...a)).filter((f) => !/_Korrektur_|_Produksjonsskisse_/.test(f.navn));
-import { prisFres, STD_SATSER, printRull } from "../src/frespris.ts";
+import { prisFres, STD_SATSER, printRull, avslutningMin } from "../src/frespris.ts";
 import { somPlateskilt, artboard, strekk, planleggSkilt, delPlan } from "../src/fresskilt.ts";
 import { PDFDocument as PD, rgb as RGB } from "pdf-lib";
 import { arealMp, buffer, diff, avstand, union, bbox } from "../src/fresgeo.ts";
@@ -407,6 +407,10 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
   sjekk(d10[0] === 0.64 && d50[0] === 0.58 && d100[0] === 0.57 && [d10, d50, d100].every((x) => x[1] && x[2]), `DG-trapp 64/58/57 % på innpris ved 30, 150 og 300 m² (${d10[0]}, ${d50[0]}, ${d100[0]})`);
   const gl = prisFres(await planleggSkilt({ pdf: await lagR(3000, 1000), breddeMm: 3000, plate: VB3, ordrenr: "1", produkt: "Skilt", antall: 100, plateskilt: true, delValg: { 0: "print" } } as any), VB3, { antall: 100, fals: false }, { ...STD_SATSER, dgPlate3: 0.2 });
   sjekk(gl.dgMaal!.gulv === true && Math.abs(gl.dg) < 1e-9, "gulvet: DG med overhead blir aldri negativ");
+  {
+    const a = [1, 10, 20, 100].map(n => avslutningMin(STD_SATSER, n));
+    sjekk(a.join(",") === "5.5,10,15,15", `avslutning 5 min fast + 0,5 per skilt, tak 15 (${a.join(",")})`);
+  }
 }
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");

@@ -16,7 +16,9 @@ export interface FresSatser {
   paaslagMaskin: number;
   paaslagArbeid: number;
   oppstartMin: number;           // finne plate, fil, oppsett
-  avslutningMin: number;         // rydde, avfall, pakke, kvalitetssikre
+  avslutningMin: number;         // tak: rydde, avfall, pakke, kvalitetssikre
+  avslutningFastMin: number;     // fast del av avslutningen
+  avslutningPerSkiltMin: number; // per ferdig skilt, opp til taket
   oppstartUt: number;            // utpris for hele oppstartsbolken (oppstart + avslutning)
   plateByttMin: number;
   appliseringOppstartMin: number;  // operasjon 7
@@ -86,7 +88,9 @@ export const STD_SATSER: FresSatser = {
   paaslagMaskin: 1.5,
   paaslagArbeid: 1.5,             // Eirik 27.11.2026: 50 til 100 til 150 %
   oppstartMin: 15,
-  avslutningMin: 15,              // Eirik 27.11.2026: rydde, avfall, pakke, kvalitetssikre
+  avslutningMin: 15,              // tak (Eirik 28.11.2026: 5 min fast + 0,5 min per skilt, maks 15)
+  avslutningFastMin: 5,
+  avslutningPerSkiltMin: 0.5,
   oppstartUt: 750,                // Eirik 27.11.2026: bolken prises som prislistens oppstart fres
   plateByttMin: 10,
   appliseringOppstartMin: 5,      // Eirik 27.11.2026
@@ -175,6 +179,11 @@ export function prisFres(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser = STD
   return j.plateskilt && !opt.utenDg ? medDg(r, s) : r;
 }
 
+/** Avslutningen skalerer med jobben (Eirik 28.11.2026): fast + per skilt, med tak. */
+export function avslutningMin(s: FresSatser, skilt: number): number {
+  return Math.min(s.avslutningMin, (s.avslutningFastMin ?? s.avslutningMin) + (s.avslutningPerSkiltMin ?? 0) * Math.max(1, skilt));
+}
+
 function prisFresRaa(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser, opt: Opt): FresPris {
   if (j.delt) return prisDelt(j, p, valg, s);
   const t = fresTall(j, valg.antall);
@@ -253,8 +262,9 @@ function prisFresMaskin(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser, opt: 
   }
   // arbeidstid
   // oppstartsbolken (oppstart + avslutning) har fast utpris; resten er loepende arbeid
-  const bolkMin = opt.utenFelles ? 0 : s.oppstartMin + s.avslutningMin;
-  if (bolkMin > 0) linjer.push({ navn: "Oppstart og avslutning", detalj: `${s.oppstartMin} min oppstart (plate, fil, oppsett) + ${s.avslutningMin} min avslutning (rydde, avfall, pakke, kvalitetssikre), fast utpris`, mengde: `${bolkMin} min`, inn: bolkMin / 60 * s.arbeidTimekost, ut: s.oppstartUt, type: "arbeid" });
+  const avslMin = avslutningMin(s, valg.antall);
+  const bolkMin = opt.utenFelles ? 0 : s.oppstartMin + avslMin;
+  if (bolkMin > 0) linjer.push({ navn: "Oppstart og avslutning", detalj: `${s.oppstartMin} min oppstart (plate, fil, oppsett) + ${r1(avslMin)} min avslutning (rydde, avfall, pakke, kvalitetssikre), fast utpris`, mengde: `${bolkMin} min`, inn: bolkMin / 60 * s.arbeidTimekost, ut: s.oppstartUt, type: "arbeid" });
   const arbeid = [
     { navn: `Platebytte (${j.plater.length - 1} stk)`, min: s.plateByttMin * (j.plater.length - 1) },
     // ingen egen haandtering: O/A hoerer til utskaaret folie, ikke fres; betjeningen dekker plukk og pakking (Eirik 27.11.2026)
@@ -266,7 +276,7 @@ function prisFresMaskin(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser, opt: 
   if (applM2 > 0) arbeid.splice(2, 0, { navn: `Applisering folie (${applM2.toFixed(2)} m²)`, min: s.appliseringOppstartMin + s.appliseringMinPerM2 * applM2 });
   const lopendeMin = arbeid.reduce((a, b) => a + b.min, 0);
   const arbeidMin = lopendeMin + bolkMin;
-  if (bolkMin > 0) arbeid.unshift({ navn: "Oppstart (plate, fil, oppsett)", min: s.oppstartMin }, { navn: "Avslutning (rydde, avfall, pakke, kvalitetssikre)", min: s.avslutningMin });
+  if (bolkMin > 0) arbeid.unshift({ navn: "Oppstart (plate, fil, oppsett)", min: s.oppstartMin }, { navn: "Avslutning (rydde, avfall, pakke, kvalitetssikre)", min: avslMin });
   linjer.push({ navn: "Arbeidstid, løpende", detalj: `${s.arbeidTimekost} kr/t (860100)`, mengde: `${r1(lopendeMin)} min`, inn: lopendeMin / 60 * s.arbeidTimekost, ut: lopendeMin / 60 * s.arbeidTimekost * (1 + s.paaslagArbeid), type: "arbeid" });
   const innpris = linjer.reduce((a, l) => a + l.inn, 0), utpris = linjer.reduce((a, l) => a + l.ut, 0);
   const innprisOverhead = innpris * s.overhead;
@@ -307,7 +317,7 @@ function prisSkilt(j: FresJobb, t: ReturnType<typeof fresTall>, linjer: PrisLinj
   // SignHub-operasjonene Hulling (1 min + 0,5 per hull) og Avrunding hjørner (1 min + 1 per skilt, 4 hjørner)
   if (j.borr?.length) arbeid.push({ navn: `Boring av hull (${j.borr.length} per skilt, ${nSk} stk)`, min: (s.hullOppstartMin ?? 1) + (s.hullMinPerHull ?? 0.5) * j.borr.length * nSk });
   if (j.avrundHaand) arbeid.push({ navn: `Avrunding av hjørner for hånd (${j.avrundHaand} per skilt, ${nSk} stk)`, min: (s.avrundOppstartMin ?? 1) + (s.avrundMinPerSkilt ?? 1) * nSk * j.avrundHaand / 4 });
-  if (!opt.utenFelles) arbeid.push({ navn: "Avslutning (rydde, avfall, pakke, kvalitetssikre)", min: s.avslutningMin });
+  if (!opt.utenFelles) arbeid.push({ navn: "Avslutning (rydde, avfall, pakke, kvalitetssikre)", min: avslutningMin(s, nSk) });
   const arbeidMin = arbeid.reduce((a, b) => a + b.min, 0);
   linjer.push({ navn: "Arbeidstid", detalj: `${s.arbeidTimekost} kr/t (860100)`, mengde: `${r1(arbeidMin)} min`, inn: arbeidMin / 60 * s.arbeidTimekost, ut: arbeidMin / 60 * s.arbeidTimekost * (1 + s.paaslagArbeid), type: "arbeid" });
   const innpris = linjer.reduce((a, l) => a + l.inn, 0), utpris = linjer.reduce((a, l) => a + l.ut, 0);
