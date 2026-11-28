@@ -392,7 +392,12 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
   const j3 = await vei(1000, 1000, 3);
   sjekk(j3.vei === "helplate" && j3.klipp?.kutt === 2 && j3.plater.length === 2, `1000 x 1000 i Vikubond: klippes, 2 plater (${j3.vei}, ${j3.klipp?.kutt} kutt)`);
   const j4 = await vei(1000, 1000, 1, { radius: 20 });
-  sjekk(j4.advarsler.some((a) => /Hjørnene blir rette/.test(a)), "avrunding på klippet skilt meldes");
+  sjekk(j4.avrundHaand === 4 && prisFres(j4, VB, { antall: 1, fals: false }).arbeid.some((a) => /Avrunding av hjørner for hånd/.test(a.navn)), "klippet skilt med avrunding: hjørnene rundes for hånd og prises");
+  const j5 = await vei(3000, 1000, 2, { radius: 20, hull: { antall: 6, type: "skrue" } });
+  const hp = j5.delt!.deler.map((x) => x.b.skiltForm!.hullPos!.length), ah = j5.delt!.deler.map((x) => x.j.avrundHaand);
+  sjekk(hp[0] === 4 && hp[1] === 2 && ah[0] === 2 && ah[1] === 2, `3000 x 1000, 6 hull og R20: hullene fordeles på delene (${hp}), ytterhjørnene rundes for hånd (${ah})`);
+  const j6 = await vei(3000, 300, 1, { hull: { antall: 2, type: "skrue" } });
+  sjekk(j6.advarsler.some((a) => /kan ikke festes alene/.test(a)), "del med færre enn 2 hull meldes");
   let bf = false; try { await planleggSkilt({ pdf: await lagR(3000, 1000), breddeMm: 3000, plate: { ...VB, kode: "851100", navn: "Aluminium hvit 2mm" }, ordrenr: "1", produkt: "Skilt", antall: 1, plateskilt: true, delValg: { 0: "print" }, skiltForm: { bukk: { antall: 1, akse: "topp-bunn", mm: 25 } } } as any); } catch (e: any) { bf = /delte skilt/.test(e.message); }
   sjekk(bf, "bukk på delt skilt avvises med forklaring");
 }

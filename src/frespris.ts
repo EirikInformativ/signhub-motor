@@ -29,7 +29,10 @@ export interface FresSatser {
   senkMmPerS: number;              // senkehastighet (loeft er raskt og regnes ikke)
   falsMmPerS: number;
   printTrapp: [number, number][];  // [fra m2, kr/m2] utpris (110100)
-  hullMinPerSkilt?: number;        // Summa og hel plate: hullene bores for haand (SignHub-operasjonen Hulling, 2 min per skilt)
+  hullOppstartMin?: number;        // Summa, hel plate og klipp: hullene bores for haand (SignHub-operasjonen Hulling)
+  hullMinPerHull?: number;
+  avrundOppstartMin?: number;      // hel plate og klipp: hjørnene rundes for haand (SignHub-operasjonen Avrunding hjørner)
+  avrundMinPerSkilt?: number;      // per skilt med fire hjørner
   bukkMinPerBukk?: number;         // bukking per linje per skilt (prislisten: 10 min for 2 sider)
   plateHentMin?: number;           // plateskilt paa Summa og hel plate: hente platen paa lager (Eirik 27.11.2026)
   renskjaeringMinPerM?: number;    // hel plate: renskjaere folien langs platekanten (SignHub-operasjonen Renskjaering)
@@ -94,7 +97,10 @@ export const STD_SATSER: FresSatser = {
   printRuller: [{ rull: 1050, maks: 980 }, { rull: 1372, maks: 1300 }, { rull: 1520, maks: 1450 }],
   printRestInnprisM2: 78.51,
   plateHentMin: 5,
-  hullMinPerSkilt: 2,
+  hullOppstartMin: 1,             // SignHub Hulling: 1 min + 0,5 per stk (28.11.2026)
+  hullMinPerHull: 0.5,
+  avrundOppstartMin: 1,           // SignHub Avrunding hjørner: 1 min + 1 per stk
+  avrundMinPerSkilt: 1,
   bukkMinPerBukk: 5,
   renskjaeringMinPerM: 0.25,
   // Eirik 27.11.2026: (leasing 175 000 + vedlikehold 16 000) / 800 t = 240 kr/t
@@ -249,7 +255,10 @@ function prisSkilt(j: FresJobb, t: ReturnType<typeof fresTall>, linjer: PrisLinj
   else arbeid.push({ navn: `Renskjæring langs platekanten (${t.omkretsM.toFixed(1)} m)`, min: (s.renskjaeringMinPerM ?? 0.25) * t.omkretsM });
   // klipping for haand (SignHub-operasjonen Klipping: 5 min + 1,5 min per meter)
   if (j.klipp?.kutt) arbeid.push({ navn: `Klipping (${j.klipp.kutt} kutt, ${j.klipp.kuttM.toFixed(1)} m)`, min: (s.klippOppstartMin ?? 5) + (s.klippMinPerM ?? 1.5) * j.klipp.kuttM });
-  if (j.borr?.length) { const n = j.plater.reduce((a, p) => a + p.plasseringer.length, 0); arbeid.push({ navn: `Boring av hull (${j.borr.length} per skilt, ${n} stk)`, min: (s.hullMinPerSkilt ?? 2) * n }); }
+  const nSk = j.plater.reduce((a, p) => a + p.plasseringer.length, 0);
+  // SignHub-operasjonene Hulling (1 min + 0,5 per hull) og Avrunding hjørner (1 min + 1 per skilt, 4 hjørner)
+  if (j.borr?.length) arbeid.push({ navn: `Boring av hull (${j.borr.length} per skilt, ${nSk} stk)`, min: (s.hullOppstartMin ?? 1) + (s.hullMinPerHull ?? 0.5) * j.borr.length * nSk });
+  if (j.avrundHaand) arbeid.push({ navn: `Avrunding av hjørner for hånd (${j.avrundHaand} per skilt, ${nSk} stk)`, min: (s.avrundOppstartMin ?? 1) + (s.avrundMinPerSkilt ?? 1) * nSk * j.avrundHaand / 4 });
   if (!opt.utenFelles) arbeid.push({ navn: "Avslutning (rydde, avfall, pakke, kvalitetssikre)", min: s.avslutningMin });
   const arbeidMin = arbeid.reduce((a, b) => a + b.min, 0);
   linjer.push({ navn: "Arbeidstid", detalj: `${s.arbeidTimekost} kr/t (860100)`, mengde: `${r1(arbeidMin)} min`, inn: arbeidMin / 60 * s.arbeidTimekost, ut: arbeidMin / 60 * s.arbeidTimekost * (1 + s.paaslagArbeid), type: "arbeid" });

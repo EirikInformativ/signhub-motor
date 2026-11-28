@@ -73,7 +73,7 @@ export async function strekk(pdf: Uint8Array, fy: number): Promise<Uint8Array> {
 /* ------------------------------------------------------------------ */
 /* Tre veier for plateskilt (Eirik 27.11.2026)                           */
 /* ------------------------------------------------------------------ */
-import { lesDeler, lesFor, formSkilt, regmerker, planleggFres, FRES_GEO, type FresBestilling, type FresJobb, type Del, type Plassering, type PlateUtlegg } from "./fres.ts";
+import { lesDeler, lesFor, formSkilt, hullPlass, SKILT_HULL, regmerker, planleggFres, FRES_GEO, type FresBestilling, type FresJobb, type Del, type Plassering, type PlateUtlegg } from "./fres.ts";
 import { arealMp, bbox, buffer, type Pt } from "./fresgeo.ts";
 import type { MultiPoly } from "./pdfbaner.ts";
 
@@ -189,6 +189,17 @@ async function planleggDelt(b: FresBestilling, L: Awaited<ReturnType<typeof lesD
   const xk = [0]; for (const v of plan.xs) xk.push(xk[xk.length - 1] + v);
   const yk = [0]; for (const v of plan.ys) yk.push(yk[yk.length - 1] + v);
   const e = 0.5;
+  // hullene regnes paa hele skiltet; et hull som havner naermere en skjøt enn innrykket, flyttes inn paa delen
+  const hullDel: Pt[] = [];
+  if (b.skiltForm?.hull) {
+    const inn = SKILT_HULL[b.skiltForm.hull.type].inn;
+    for (const [x, y] of hullPlass(W, H, b.skiltForm.hull.antall, inn)) {
+      let nx = x, ny = y;
+      for (const k of xk.slice(1, -1)) if (Math.abs(nx - k) < inn) nx = nx < k || (nx === k && k > W / 2) ? k - inn : k + inn;
+      for (const k of yk.slice(1, -1)) if (Math.abs(ny - k) < inn) ny = ny < k || (ny === k && k > H / 2) ? k - inn : k + inn;
+      hullDel.push([nx, ny]);
+    }
+  }
   const deler: NonNullable<FresJobb["delt"]>["deler"] = [];
   let n = 0;
   // lesekretsen: oeverst til venstre foerst
@@ -199,11 +210,13 @@ async function planleggDelt(b: FresBestilling, L: Awaited<ReturnType<typeof lesD
     const f = b.skiltForm;
     const yttre = (x: number, y: number) => (Math.abs(x) < e || Math.abs(x - W) < e) && (Math.abs(y) < e || Math.abs(y - H) < e);
     const form = f ? { ...f, bukk: undefined, hjorner: [yttre(r[2], r[1]), yttre(r[2], r[3]), yttre(r[0], r[3]), yttre(r[0], r[1])] as [boolean, boolean, boolean, boolean] } : undefined;
+    if (form && f?.hull) form.hullPos = hullDel.filter(([x, y]) => x >= r[0] && x < r[2] && y >= r[1] && y < r[3]).map(([x, y]) => [x - r[0], y - r[1]] as Pt);
     const pw = r[2] - r[0], ph = r[3] - r[1];
     const sb: FresBestilling = { ...b, pdf: await beskjaer(b.pdf, r, b.breddeMm), breddeMm: pw, produkt: `${b.produkt ?? "Skilt"} del ${navn}`, skiltForm: form };
     const sj = await planleggSkilt(sb);
     deler.push({ navn, mm: [pw, ph], b: sb, j: sj });
   }
+  if (b.skiltForm?.hull) for (const x of deler) { const n = x.b.skiltForm?.hullPos?.length ?? 0; if (n < 2) x.j.advarsler.push(`har ${n} hull og kan ikke festes alene. Velg flere hull (de fordeles langs topp og bunn på hele skiltet).`); }
   // samlet visning: delene og platene etter hverandre, med egne id-er
   const alleDeler: Del[] = [], plater: PlateUtlegg[] = [], adv: string[] = [];
   deler.forEach((x, i) => {
@@ -277,13 +290,11 @@ export async function planleggSkilt(b: FresBestilling): Promise<FresJobb> {
   const helPlate = !km?.magnet && rekt && ((Math.abs(w - Lp) <= tol && Math.abs(h - Bp) <= tol) || (Math.abs(w - Bp) <= tol && Math.abs(h - Lp) <= tol));
   // for stort til fres og Summa, men faar plass: platen klippes (ingen avrunding, delen gaar ikke innom fresen)
   const klipp = !helPlate && !km?.magnet && rekt && !fresPasser(w, h, Lp, Bp);
-  const rett = (helPlate || klipp) && b.skiltForm?.radius && (b.skiltForm.hjorner ?? [true, true, true, true]).some(Boolean);
-  const bf: FresBestilling = rett ? { ...b, skiltForm: { ...b.skiltForm!, radius: 0 } } : b;
-  const Lr = rett ? await lesFor(bf, false) : L;
-  const dr = rett ? Lr.deler[0] : d;
+  // hel plate og klipp: hjørnene rundes for hånd (Eirik 28.11.2026), SignHub-operasjonen Avrunding hjørner
+  const haand = (helPlate || klipp) && b.skiltForm?.radius ? (b.skiltForm.hjorner ?? [true, true, true, true]).filter(Boolean).length : 0;
+  const bf = b, Lr = L, dr = d;
   const borr = dr && bf.skiltForm?.hull ? formSkilt(dr, bf.skiltForm, false).hull : [];
-  const medForm = (j: FresJobb): FresJobb => ({ ...j, skiltForm: bf.skiltForm, borr: j.vei === "fres" ? undefined : (borr.length ? borr : undefined),
-    advarsler: rett ? [...j.advarsler, "Hjørnene blir rette: skiltet går ikke innom fresen (for stort med regmerker), og avrunding gjøres bare på fres."] : j.advarsler });
+  const medForm = (j: FresJobb): FresJobb => ({ ...j, skiltForm: bf.skiltForm, borr: j.vei === "fres" ? undefined : (borr.length ? borr : undefined), avrundHaand: haand || undefined });
   if (dr && helPlate) return medForm(lagJobb(bf, Lr, dr, "helplate", `Skiltet har platens format (${Lp} x ${Bp} mm): ingen fres og ingen kniv. Folien printes, legges på og renskjæres.`, antall));
   if (dr && klipp) return medForm(lagKlipp(bf, Lr, dr, antall, `Skiltet er for stort til ${km ? "Summa" : "fres"} med regmerker, men deler mål med platen (${Lp} x ${Bp} mm): platen ${km ? "kappes med kniv" : "klippes"} til ${Math.round(w)} x ${Math.round(h)} mm. Folien printes, legges på og renskjæres.`));
   if (km) {

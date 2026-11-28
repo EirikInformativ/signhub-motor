@@ -149,12 +149,12 @@ function arbeid(b: FresBestilling, j: FresJobb): string[] {
     const rest = j.plater.some((p) => p.kappL || p.brukt[0] < b.plate.lengde - 2);
     return [`Hent ${m > 1 ? `${m} plater` : "platen"} på lager.`, `${KNIVMAT.has(b.plate.kode) ? "Kapp" : "Klipp"} platene til ${Math.round(x1 - x0)} x ${Math.round(y1 - y0)} mm (${j.klipp.kutt} kutt, se platene).${rest ? " Brukbar rest (minst 500 mm) går på lager." : ""}`,
       `Print på Colorado (${folie}), ${n} stk, og thru på Summa (folien ${FRES_GEO.bleed} mm større enn platen).`,
-      "Rengjør platene og legg på folien.", "Renskjær langs platekanten med kniv.",
+      ...(j.avrundHaand ? [`Rund ${j.avrundHaand === 4 ? "hjørnene" : `${j.avrundHaand} hjørner (ytterhjørnene)`} for hånd, R ${j.skiltForm?.radius} mm.`] : []), "Rengjør platene og legg på folien.", "Renskjær langs platekanten med kniv.",
       ...(j.borr?.length ? [`Bor ${j.borr.length} hull per skilt ved borremerkene (Ø ${j.skiltForm?.hull?.type === "avstand" ? "9 mm, avstandsstykker" : "5 mm, skruer"}).`] : []), "Kvalitetssikre, rydd og pakk."];
   }
   if (j.vei === "helplate") {
     return [`Hent ${n > 1 ? `${n} hele plater` : "en hel plate"} på lager.`, `Print på Colorado (${folie}), ${n} stk, og thru på Summa (folien ${FRES_GEO.bleed} mm større enn platen).`,
-      "Rengjør platen og legg på folien.", "Renskjær langs platekanten med kniv.",
+      ...(j.avrundHaand ? [`Rund ${j.avrundHaand === 4 ? "hjørnene" : `${j.avrundHaand} hjørner (ytterhjørnene)`} for hånd, R ${j.skiltForm?.radius} mm.`] : []), "Rengjør platen og legg på folien.", "Renskjær langs platekanten med kniv.",
       ...(j.borr?.length ? [`Bor ${j.borr.length} hull per skilt ved borremerkene (Ø ${j.skiltForm?.hull?.type === "avstand" ? "9 mm, avstandsstykker" : "5 mm, skruer"}).`] : []), "Kvalitetssikre, rydd og pakk."];
   }
   const pr = j.plater.filter((p) => p.merker.length);

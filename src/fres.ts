@@ -84,7 +84,11 @@ export interface FresBestilling {
 
 export interface SkiltForm {
   radius?: number;                                        // hjoerneradius mm, 0 = rette hjoerner
-  hull?: { antall: 2 | 4; type: "skrue" | "avstand" };    // skrue Ø5 15 mm inn, avstandsstykke Ø9 20 mm inn (hode Ø25)
+  /** antall i partall (Eirik 28.11.2026): 2 = de to øverste hjørnene, ellers halvparten langs toppen og halvparten
+   *  langs bunnen, jevnt fordelt. Skrue Ø5 15 mm inn, avstandsstykke Ø9 20 mm inn (hode Ø25). */
+  hull?: { antall: number; type: "skrue" | "avstand" };
+  /** delt skilt: hullene for denne delen (mm fra delens nedre venstre hjørne), regnet på hele skiltet */
+  hullPos?: Pt[];
   bukk?: { antall: 1 | 2; akse: "topp-bunn" | "venstre-hoyre"; mm: number };   // bare aluminium, alltid rett
   /** hvilke hjoerner som rundes: nede til hoyre, oppe til hoyre, oppe til venstre, nede til venstre. Mangler = alle.
    *  Delt skilt (Eirik 27.11.2026): bare de fire ytterhjoernene paa hele skiltet rundes. */
@@ -92,6 +96,15 @@ export interface SkiltForm {
 }
 export const SKILT_HULL = { skrue: { d: 5, inn: 15 }, avstand: { d: 9, inn: 20 } };
 export const INNHUK = { bredde: 2, dybde: 2 };
+
+/** Hullene paa et skilt W x H (mm fra nedre venstre hjørne): 2 = øverst i hjørnene, ellers n/2 langs toppen og
+ *  n/2 langs bunnen, jevnt fra hjørne til hjørne (Eirik 28.11.2026). */
+export function hullPlass(W: number, H: number, antall: number, inn: number): Pt[] {
+  const n = Math.max(2, Math.round(antall / 2) * 2);
+  const rad = (y: number, k: number): Pt[] => Array.from({ length: k }, (_, i) => [k === 1 ? W / 2 : inn + ((W - 2 * inn) * i) / (k - 1), y] as Pt);
+  if (n === 2) return rad(H - inn, 2);
+  return [...rad(H - inn, n / 2), ...rad(inn, n / 2)];
+}
 
 /** Plateskiltets form: artboardets rektangel med avrunding, hull og innhuk for bukk. Med hull = false
  *  er hullene ute (Summa: de bores for haand ved borremerkene). */
@@ -122,8 +135,8 @@ export function formSkilt(d: Del, f: SkiltForm, medHull = true): { geo: MultiPol
   const hull: Pt[] = [];
   if (f.hull) {
     const { d: dia, inn } = SKILT_HULL[f.hull.type];
-    hull.push([x0 + inn, y1 - inn], [x1 - inn, y1 - inn]);
-    if (f.hull.antall === 4) hull.push([x0 + inn, y0 + inn], [x1 - inn, y0 + inn]);
+    const pos = f.hullPos ?? hullPlass(x1 - x0, y1 - y0, f.hull.antall, inn);
+    for (const [px, py] of pos) hull.push([x0 + px, y0 + py]);
     if (medHull) for (const [cx, cy] of hull) kutt.push(sirkel(cx, cy, dia / 2, 48));
   }
   if (kutt.length) geo = diff(geo, ...kutt);
@@ -206,6 +219,8 @@ export interface FresJobb {
   borr?: Pt[];
   /** hel plate kappet i én retning (Eirik 27.11.2026): skiltet deler et mål med platen, resten klippes for hånd */
   klipp?: { kutt: number; kuttM: number };
+  /** hjørner per skilt som rundes for hånd (hel plate og klipp går ikke innom fresen) */
+  avrundHaand?: number;
   /** delt plateskilt (Eirik 27.11.2026): skiltet er større enn platen og lages i flere deler som monteres kant i kant */
   delt?: { tekst: string; kutt?: { xs: number[]; ys: number[] }; deler: { navn: string; mm: [number, number]; b: FresBestilling; j: FresJobb }[] };
 }
