@@ -128,7 +128,7 @@ export const STD_SATSER: FresSatser = {
   folieInnprisM2: 0,
   paaslagFolie: 1.5,
   oppstartPrintUt: 395,
-  oppstartPrintInn: 260,
+  oppstartPrintInn: 113,           // 270100 i SignHub: 9 min x 561 + 0,5 lm x 1,3 m x 44,43 (raa, uten OH)
   overhead: 1.5,
   skjotGrenseKr: 300,
   lagOppstartMin: 10,             // anslag 27.11.2026, Byggoppdrag
