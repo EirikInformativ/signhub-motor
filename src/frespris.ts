@@ -42,6 +42,9 @@ export interface FresSatser {
   summaMmPerS?: number;            // knivhastighet gjennom plate, ANSLAG
   klippOppstartMin?: number;       // SignHub-operasjonen Klipping: 5 min oppstart
   klippMinPerM?: number;           // og 1,5 min per meter kutt
+  dgPlate1?: number;               // plateskilt: DG på rå innpris under dgPlate2Fra m² (Eirik 28.11.2026)
+  dgPlate2Fra?: number; dgPlate2?: number;
+  dgPlate3Fra?: number; dgPlate3?: number;
   printMinM2: number;              // utgaatt 27.11.2026 (Eirik): print prises som platekapp, se printRull
   printRullMm?: number;            // rullbredden folien kjoepes i (3165-215: 1370)
   /** rullbreddene for printfolien med printbar bredde. Velges den som gir lavest kostnad (Eirik 27.11.2026:
@@ -110,6 +113,7 @@ export const STD_SATSER: FresSatser = {
   summaMmPerS: 20,                // ANSLAG
   klippOppstartMin: 5,            // SignHub plateskilt-operasjonen Klipping (27.11.2026)
   klippMinPerM: 1.5,
+  dgPlate1: 0.45, dgPlate2Fra: 50, dgPlate2: 0.35, dgPlate3Fra: 200, dgPlate3: 0.32,   // Eirik 28.11.2026
   printMaksMm: 1300,
   printInnprisM2: 272,
   folieInnprisM2: 0,
@@ -129,6 +133,8 @@ export interface FresPris {
   arbeid: { navn: string; min: number }[];
   innpris: number; utpris: number; innprisOverhead: number; dg: number;
   tall: ReturnType<typeof fresTall>;
+  /** plateskilt: DG-målet på rå innpris som utprisen er satt etter (Eirik 28.11.2026) */
+  dgMaal?: { dg: number; m2: number };
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -136,9 +142,29 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 type PlateP = { pass: number; mmPerS: number; bredde: number; falsMmPerS?: number };
 type Valg = { antall: number; fals: boolean; folieKoder?: Record<string, string> };
 /** utenPrint: printen regnes samlet for alle delene av et delt skilt. utenFelles: oppstart og avslutning bare én gang per jobb. */
-type Opt = { utenPrint?: boolean; utenFelles?: boolean };
+type Opt = { utenPrint?: boolean; utenFelles?: boolean; utenDg?: boolean };
+
+/** Plateskilt (Eirik 28.11.2026): utprisen settes etter DG på rå innpris, lavere på større kvantum (målt i total m²
+ *  skilt). 45 / 35 / 32 % gir 11 til 13 % over Ernestus (flatbed) på 3000 x 1000 ved 10, 50 og 100 stk: vi skal ligge
+ *  over dem, fordi vi folierer. Linjenes utpris skaleres så summen stemmer. */
+export function dgPlateskilt(m2: number, s: FresSatser): number {
+  const d1 = s.dgPlate1 ?? 0.45, f2 = s.dgPlate2Fra ?? 50, d2 = s.dgPlate2 ?? 0.35, f3 = s.dgPlate3Fra ?? 200, d3 = s.dgPlate3 ?? 0.32;
+  return m2 >= f3 ? d3 : m2 >= f2 ? d2 : d1;
+}
+function medDg(r: FresPris, s: FresSatser): FresPris {
+  const m2 = r.tall.arealM2 ?? 0, dg = dgPlateskilt(m2, s);
+  const ut = r.innpris / (1 - dg), k = r.utpris > 0 ? ut / r.utpris : 0;
+  const linjer = r.linjer.map((l) => ({ ...l, ut: k > 0 ? l.ut * k : l.ut }));
+  if (k === 0) linjer.push({ navn: "Utpris etter DG-mål", detalj: `${Math.round(dg * 100)} % DG på innpris`, mengde: "", inn: 0, ut, type: "arbeid" } as PrisLinje);
+  return { ...r, linjer, utpris: ut, dg: ut > 0 ? (ut - r.innprisOverhead) / ut : 0, dgMaal: { dg, m2 } };
+}
 
 export function prisFres(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser = STD_SATSER, opt: Opt = {}): FresPris {
+  const r = prisFresRaa(j, p, valg, s, opt);
+  return j.plateskilt && !opt.utenDg ? medDg(r, s) : r;
+}
+
+function prisFresRaa(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser, opt: Opt): FresPris {
   if (j.delt) return prisDelt(j, p, valg, s);
   const t = fresTall(j, valg.antall);
   const linjer: PrisLinje[] = [];
@@ -276,7 +302,7 @@ function prisDelt(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser): FresPris {
   const t = fresTall(j, valg.antall);
   if (t.printM2 > 0) linjer.push(...printLinjer(t, s));
   j.delt!.deler.forEach((x, i) => {
-    const r = prisFres(x.j, p, { ...valg, antall: Math.max(1, x.b.antall ?? 1) }, s, { utenPrint: true, utenFelles: i > 0 });
+    const r = prisFres(x.j, p, { ...valg, antall: Math.max(1, x.b.antall ?? 1) }, s, { utenPrint: true, utenFelles: i > 0, utenDg: true });
     for (const l of r.linjer) linjer.push({ ...l, navn: `Del ${x.navn}: ${l.navn}` });
     for (const a of r.arbeid) arbeid.push({ ...a, navn: `Del ${x.navn}: ${a.navn}` });
     maskinMin += r.maskinMin; arbeidMin += r.arbeidMin;

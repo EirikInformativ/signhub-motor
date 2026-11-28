@@ -271,6 +271,10 @@ function lagKlipp(b: FresBestilling, L: Awaited<ReturnType<typeof lesDeler>>, d:
 
 /** Velger vei for et plateskilt og lager jobben. Fres gaar gjennom fresemotoren som foer. */
 export async function planleggSkilt(b: FresBestilling): Promise<FresJobb> {
+  return { ...(await planleggSkiltIndre(b)), plateskilt: true };
+}
+
+async function planleggSkiltIndre(b: FresBestilling): Promise<FresJobb> {
   const plateKode = b.plate.kode, km = KNIV[plateKode];
   // bukk bare paa aluminium (Eirik 27.11.2026)
   if (b.skiltForm?.bukk && plateKode !== "851100") throw new Error("Bukking går bare på aluminium. Velg aluminium eller ta bort bukkingen.");

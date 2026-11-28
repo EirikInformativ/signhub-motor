@@ -221,6 +221,8 @@ export interface FresJobb {
   klipp?: { kutt: number; kuttM: number };
   /** hjørner per skilt som rundes for hånd (hel plate og klipp går ikke innom fresen) */
   avrundHaand?: number;
+  /** jobben er et plateskilt: utprisen settes etter DG-trappen (Eirik 28.11.2026) */
+  plateskilt?: boolean;
   /** delt plateskilt (Eirik 27.11.2026): skiltet er større enn platen og lages i flere deler som monteres kant i kant */
   delt?: { tekst: string; kutt?: { xs: number[]; ys: number[] }; deler: { navn: string; mm: [number, number]; b: FresBestilling; j: FresJobb }[] };
 }
