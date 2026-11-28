@@ -54,7 +54,11 @@ export interface FresSatser {
   /** rest av rullbredden: bare folie og laminat (ingen blekk, ingen operasjoner). 3165 M 33,07 + 215 45,44 (SignHub 27.11) */
   printRestInnprisM2?: number;
   printMaksMm?: number;            // printbar bredde (1300)
-  printInnprisM2: number;
+  printInnprisM2: number;          // utgått 28.11.2026: innprisen regnes nå som i 110100 (print110100Inn)
+  /** print-kalkulatoren 110100 i SignHub (calculatePrint), lest 28.11.2026: folie og laminat per m², blekk per m², og
+   *  operasjonene med oppstart + minutter per m² til høyeste timepris (860100). Regnes på HELE printjobben, så
+   *  oppstarten fordeles på alle m² (Eirik 28.11.2026: 100 skilt på 3 m² er 300 m² folie på én jobb). */
+  print110100?: { folieM2: number; laminatM2: number; blekkM2: number; minM2: number; lamMaskinMin: number; lamManuellMin: number; lamManuellPerM2: number; lamManuellMaksLm: number; rulleOppMin: number; rulleOppPerM2: number; summaThruMin: number; summaThruPerM2: number };
   folieInnprisM2: number;          // innfarget folie over platen ved sarg uten print (751-010)
   paaslagFolie: number;
   oppstartPrintUt: number;         // 270100
@@ -99,7 +103,7 @@ export const STD_SATSER: FresSatser = {
   printMinM2: 0,                  // Eirik 27.11.2026: ingen minstedebitering, prinsippet fra platekapp
   printRullMm: 1370,
   printRuller: [{ rull: 1050, maks: 1005 }, { rull: 1372, maks: 1300 }, { rull: 1520, maks: 1450 }],
-  printRestInnprisM2: 78.51,
+  printRestInnprisM2: 84.17,     // 810600 + 830100 (samme folie som 110100 regner med)
   plateHentMin: 5,
   hullOppstartMin: 1,             // SignHub Hulling: 1 min + 0,5 per stk (28.11.2026)
   hullMinPerHull: 0.5,
@@ -117,6 +121,9 @@ export const STD_SATSER: FresSatser = {
   dgPlate1: 0.45, dgPlate2Fra: 50, dgPlate2: 0.35, dgPlate3Fra: 200, dgPlate3: 0.32, dgMinOverhead: 0,   // Eirik 28.11.2026
   printMaksMm: 1300,
   printInnprisM2: 272,
+  // SignHub 28.11.2026: 810600 Oracal 3165 G RA 38,73, 830100 Oraguard 215 45,44, blekk_sats 10, min_m2 1, operasjonene
+  // Laminering maskin 20, Laminering manuell 8 + 2/m² (til 5,5 lm), Rulle opp 3 + 1/m², Summaskjæring thru 4 + 1/m²
+  print110100: { folieM2: 38.73, laminatM2: 45.44, blekkM2: 10, minM2: 1, lamMaskinMin: 20, lamManuellMin: 8, lamManuellPerM2: 2, lamManuellMaksLm: 5.5, rulleOppMin: 3, rulleOppPerM2: 1, summaThruMin: 4, summaThruPerM2: 1 },
   folieInnprisM2: 0,
   paaslagFolie: 1.5,
   oppstartPrintUt: 395,
@@ -192,6 +199,16 @@ function prisFresRaa(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser, opt: Opt
 }
 
 /** printen paa rullen: brukt lengde x brukt bredde til full pris, resten av rullbredden som folie og laminat */
+/** Rå innpris for print slik 110100 regner den (calculatePrint i SignHub), for hele jobben. */
+export function print110100Inn(m2: number, rullMm: number, s: FresSatser): { kr: number; min: number } {
+  const c = s.print110100;
+  if (!c) return { kr: m2 * s.printInnprisM2, min: 0 };
+  const m = Math.max(m2, c.minM2), lm = m / (rullMm / 1000);
+  const lam = lm <= c.lamManuellMaksLm ? c.lamManuellMin + c.lamManuellPerM2 * m : c.lamMaskinMin;
+  const min = lam + c.rulleOppMin + c.rulleOppPerM2 * m + c.summaThruMin + c.summaThruPerM2 * m;
+  return { kr: (c.folieM2 + c.laminatM2 + c.blekkM2) * m + min / 60 * s.arbeidTimekost, min };
+}
+
 function printLinjer(t: { printM2: number; printRuter?: [number, number][] }, s: FresSatser): PrisLinje[] {
   const linjer: PrisLinje[] = [];
   {
@@ -207,7 +224,8 @@ function printLinjer(t: { printM2: number; printRuter?: [number, number][] }, s:
     }));
     const { R, L, Hb, m2, rest } = valg.length ? valg.sort((a, b) => a.ut - b.ut)[0] : { R: s.printRullMm ?? 1370, L: 0, Hb: 0, m2: t.printM2, rest: 0 };
     const trinn = trinnFor(m2);
-    linjer.push({ navn: "Print 3165-215", detalj: `${trinn[1]} kr/m² (110100), ${L} x ${Hb} mm av ${R}-rullen`, mengde: `${m2.toFixed(3)} m²`, inn: m2 * s.printInnprisM2, ut: m2 * trinn[1], type: "material" });
+    const pi = print110100Inn(m2, R, s);
+    linjer.push({ navn: "Print 3165-215", detalj: `innpris som 110100 for hele jobben: ${Math.round(pi.kr / Math.max(m2, 1e-9))} kr/m² (folie, laminat, blekk og ${Math.round(pi.min)} min), ${L} x ${Hb} mm av ${R}-rullen`, mengde: `${m2.toFixed(3)} m²`, inn: pi.kr, ut: m2 * trinn[1], type: "material" });
     if (rest > 0.0005) linjer.push({ navn: "Print, resten av rullbredden", detalj: `${L} x ${R - Hb} mm, bare folie og laminat (${restPris} kr/m²) + ${Math.round(s.paaslagRest * 100)} %`, mengde: `${rest.toFixed(3)} m²`, inn: rest * restPris, ut: rest * restPris * (1 + s.paaslagRest), type: "material" });
     linjer.push({ navn: "Oppstart print", detalj: "270100", mengde: "1", inn: s.oppstartPrintInn, ut: s.oppstartPrintUt, type: "material" });
     if (s.coloradoKrPerM2) linjer.push({ navn: "Maskintid Colorado", detalj: `${s.coloradoKrPerM2} kr/m², bare i innprisen`, mengde: `${m2.toFixed(3)} m²`, inn: m2 * s.coloradoKrPerM2, ut: 0, type: "maskin" });
