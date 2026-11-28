@@ -94,7 +94,7 @@ export const STD_SATSER: FresSatser = {
   printTrapp: [[0, 653]],
   printMinM2: 0,                  // Eirik 27.11.2026: ingen minstedebitering, prinsippet fra platekapp
   printRullMm: 1370,
-  printRuller: [{ rull: 1050, maks: 980 }, { rull: 1372, maks: 1300 }, { rull: 1520, maks: 1450 }],
+  printRuller: [{ rull: 1050, maks: 1005 }, { rull: 1372, maks: 1300 }, { rull: 1520, maks: 1450 }],
   printRestInnprisM2: 78.51,
   plateHentMin: 5,
   hullOppstartMin: 1,             // SignHub Hulling: 1 min + 0,5 per stk (28.11.2026)
