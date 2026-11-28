@@ -118,7 +118,7 @@ export const STD_SATSER: FresSatser = {
   summaMmPerS: 20,                // ANSLAG
   klippOppstartMin: 5,            // SignHub plateskilt-operasjonen Klipping (27.11.2026)
   klippMinPerM: 1.5,
-  dgPlate1: 0.45, dgPlate2Fra: 50, dgPlate2: 0.35, dgPlate3Fra: 200, dgPlate3: 0.32, dgMinOverhead: 0,   // Eirik 28.11.2026
+  dgPlate1: 0.64, dgPlate2Fra: 50, dgPlate2: 0.58, dgPlate3Fra: 200, dgPlate3: 0.57, dgMinOverhead: 0,   // Eirik 28.11.2026: 11 til 13 % over Ernestus etter riktig print-innpris
   printMaksMm: 1300,
   printInnprisM2: 272,
   // SignHub 28.11.2026: 810600 Oracal 3165 G RA 38,73, 830100 Oraguard 215 45,44, blekk_sats 10, min_m2 1, operasjonene
@@ -156,7 +156,7 @@ type Opt = { utenPrint?: boolean; utenFelles?: boolean; utenDg?: boolean };
  *  skilt). 45 / 35 / 32 % gir 11 til 13 % over Ernestus (flatbed) på 3000 x 1000 ved 10, 50 og 100 stk: vi skal ligge
  *  over dem, fordi vi folierer. Linjenes utpris skaleres så summen stemmer. */
 export function dgPlateskilt(m2: number, s: FresSatser): number {
-  const d1 = s.dgPlate1 ?? 0.45, f2 = s.dgPlate2Fra ?? 50, d2 = s.dgPlate2 ?? 0.35, f3 = s.dgPlate3Fra ?? 200, d3 = s.dgPlate3 ?? 0.32;
+  const d1 = s.dgPlate1 ?? 0.64, f2 = s.dgPlate2Fra ?? 50, d2 = s.dgPlate2 ?? 0.58, f3 = s.dgPlate3Fra ?? 200, d3 = s.dgPlate3 ?? 0.57;
   return m2 >= f3 ? d3 : m2 >= f2 ? d2 : d1;
 }
 function medDg(r: FresPris, s: FresSatser): FresPris {
