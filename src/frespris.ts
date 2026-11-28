@@ -45,6 +45,7 @@ export interface FresSatser {
   dgPlate1?: number;               // plateskilt: DG på rå innpris under dgPlate2Fra m² (Eirik 28.11.2026)
   dgPlate2Fra?: number; dgPlate2?: number;
   dgPlate3Fra?: number; dgPlate3?: number;
+  dgMinOverhead?: number;          // gulv: DG på innpris med overhead blir aldri lavere enn dette (0 = aldri negativ)
   printMinM2: number;              // utgaatt 27.11.2026 (Eirik): print prises som platekapp, se printRull
   printRullMm?: number;            // rullbredden folien kjoepes i (3165-215: 1370)
   /** rullbreddene for printfolien med printbar bredde. Velges den som gir lavest kostnad (Eirik 27.11.2026:
@@ -113,7 +114,7 @@ export const STD_SATSER: FresSatser = {
   summaMmPerS: 20,                // ANSLAG
   klippOppstartMin: 5,            // SignHub plateskilt-operasjonen Klipping (27.11.2026)
   klippMinPerM: 1.5,
-  dgPlate1: 0.45, dgPlate2Fra: 50, dgPlate2: 0.35, dgPlate3Fra: 200, dgPlate3: 0.32,   // Eirik 28.11.2026
+  dgPlate1: 0.45, dgPlate2Fra: 50, dgPlate2: 0.35, dgPlate3Fra: 200, dgPlate3: 0.32, dgMinOverhead: 0,   // Eirik 28.11.2026
   printMaksMm: 1300,
   printInnprisM2: 272,
   folieInnprisM2: 0,
@@ -134,7 +135,7 @@ export interface FresPris {
   innpris: number; utpris: number; innprisOverhead: number; dg: number;
   tall: ReturnType<typeof fresTall>;
   /** plateskilt: DG-målet på rå innpris som utprisen er satt etter (Eirik 28.11.2026) */
-  dgMaal?: { dg: number; m2: number };
+  dgMaal?: { dg: number; m2: number; gulv?: boolean };
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -153,10 +154,12 @@ export function dgPlateskilt(m2: number, s: FresSatser): number {
 }
 function medDg(r: FresPris, s: FresSatser): FresPris {
   const m2 = r.tall.arealM2 ?? 0, dg = dgPlateskilt(m2, s);
-  const ut = r.innpris / (1 - dg), k = r.utpris > 0 ? ut / r.utpris : 0;
+  // gulv (Eirik 28.11.2026: «vi kan ikke ha negativ DG»): DG på innpris med overhead aldri under dgMinOverhead
+  const gulv = r.innprisOverhead / (1 - (s.dgMinOverhead ?? 0));
+  const ut = Math.max(r.innpris / (1 - dg), gulv), k = r.utpris > 0 ? ut / r.utpris : 0;
   const linjer = r.linjer.map((l) => ({ ...l, ut: k > 0 ? l.ut * k : l.ut }));
   if (k === 0) linjer.push({ navn: "Utpris etter DG-mål", detalj: `${Math.round(dg * 100)} % DG på innpris`, mengde: "", inn: 0, ut, type: "arbeid" } as PrisLinje);
-  return { ...r, linjer, utpris: ut, dg: ut > 0 ? (ut - r.innprisOverhead) / ut : 0, dgMaal: { dg, m2 } };
+  return { ...r, linjer, utpris: ut, dg: ut > 0 ? (ut - r.innprisOverhead) / ut : 0, dgMaal: { dg: (ut - r.innpris) / ut, m2, gulv: ut === gulv && ut > r.innpris / (1 - dg) } };
 }
 
 export function prisFres(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser = STD_SATSER, opt: Opt = {}): FresPris {

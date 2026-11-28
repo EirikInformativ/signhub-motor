@@ -402,9 +402,9 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
   sjekk(bf, "bukk på delt skilt avvises med forklaring");
   // DG-trapp for plateskilt (Eirik 28.11.2026): 45 / 35 / 32 % på innpris etter total m²
   const VB3 = { ...VB, lengde: 3000, bredde: 1000 };
-  const dgv = async (n: number) => { const jj = await planleggSkilt({ pdf: await lagR(3000, 1000), breddeMm: 3000, plate: VB3, ordrenr: "1", produkt: "Skilt", antall: n, plateskilt: true, delValg: { 0: "print" } } as any); const r = prisFres(jj, VB3, { antall: n, fals: false }); return [r.dgMaal?.dg, Math.abs((r.utpris - r.innpris) / r.utpris - (r.dgMaal?.dg ?? 0)) < 1e-9, Math.abs(r.linjer.reduce((a, l) => a + l.ut, 0) - r.utpris) < 0.01]; };
+  const dgv = async (n: number) => { const jj = await planleggSkilt({ pdf: await lagR(3000, 1000), breddeMm: 3000, plate: VB3, ordrenr: "1", produkt: "Skilt", antall: n, plateskilt: true, delValg: { 0: "print" } } as any); const r = prisFres(jj, VB3, { antall: n, fals: false }); return [Math.round((r.dgMaal?.dg ?? 0) * 1000) / 1000, r.dg >= -1e-9, Math.abs(r.linjer.reduce((a, l) => a + l.ut, 0) - r.utpris) < 0.01]; };
   const d10 = await dgv(10), d50 = await dgv(50), d100 = await dgv(100);
-  sjekk(d10[0] === 0.45 && d50[0] === 0.35 && d100[0] === 0.32 && [d10, d50, d100].every((x) => x[1] && x[2]), `DG-trapp 45/35/32 % på innpris ved 30, 150 og 300 m² (${d10[0]}, ${d50[0]}, ${d100[0]})`);
+  sjekk(d10[0] === 0.45 && d50[0] === 0.35 && d100[0] === 0.333 && [d10, d50, d100].every((x) => x[1] && x[2]), `DG-trapp 45/35/32 % på innpris, gulvet løfter 32 % til 33,3 % så DG med overhead aldri blir negativ (${d10[0]}, ${d50[0]}, ${d100[0]})`);
 }
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");
