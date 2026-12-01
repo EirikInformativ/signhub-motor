@@ -3,7 +3,7 @@
 // regner med, og alt som mangler meldes i `mangler`. Ingen tall ligger fast her: mangler en sats,
 // regnes ingen pris, og SignHub viser rødt varsel (regelen fra produktkalkulatorene).
 import { planleggFres as planlegg, lesDeler, type FresBestilling, type FresJobb, type SkiltForm } from "./fres.ts";
-import { planleggSkilt, somPlateskilt } from "./fresskilt.ts";
+import { planleggSkilt, somPlateskilt, strekk } from "./fresskilt.ts";
 import { byggFresFiler, type FresFil } from "./frespdf.ts";
 import { prisFres, STD_SATSER, type FresSatser, type FresPris } from "./frespris.ts";
 import { tomtSkilt } from "./skiltflate.ts";
@@ -31,7 +31,8 @@ export interface SkiltBestilling {
   /** utfrest: logoen (PDF/AI). plate: valgfri, uten fil er skiltet en flate på bredde x høyde */
   pdf?: Uint8Array;
   breddeMm: number;
-  /** plate uten fil: høyden. Ellers følger høyden av fila */
+  /** plate uten fil: høyden. Utfrest: settes den, og avviker den fra logoens forhold, strekkes motivet i
+   *  høyden til målet (låsen åpnet på linja, Eirik 01.12.2026). Ellers følger høyden av fila. */
   hoydeMm?: number;
   antall: number;
   /** komponentvare-raden for platen (kategori Plater) */
@@ -178,8 +179,14 @@ async function planlegg2(x: SkiltBestilling): Promise<Plan | { mangler: string[]
     b = { ...felles, pdf, plateskilt: true, skiltForm: Object.keys(skiltForm).length ? skiltForm : undefined, delValg };
     j = await planleggSkilt(b);
   } else {
-    const pdf = x.pdf!;
-    const L: any = await lesDeler(pdf.slice(0), 1000);
+    let pdf = x.pdf!;
+    let L: any = await lesDeler(pdf.slice(0), 1000);
+    // ulåst på linja: motivet strekkes i høyden til målene (som i skiltkalkulatoren)
+    const hy = Number(x.hoydeMm);
+    if (hy > 0 && L.hoyde > 0) {
+      const fy = (hy / x.breddeMm) / (L.hoyde / 1000);
+      if (Math.abs(fy - 1) > 1e-3) { pdf = await strekk(pdf, fy); L = await lesDeler(pdf.slice(0), 1000); }
+    }
     const delValg: Record<number, "print" | "ingen"> = {};
     for (const g of L.grupper) for (const id of g.deler) {
       const d = L.deler[id]; const somPlate = !d.flerfarget && lik(d.farge, pl.farge);

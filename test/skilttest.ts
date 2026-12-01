@@ -63,6 +63,15 @@ async function main() {
   const f = prisFres(j, PVCp as any, { antall: 2, fals: false }, { ...STD_SATSER, plateInnprisM2: 251.04 });
   sjekk(r.ok && Math.abs(r.utpris - f.utpris) < 0.5, `utfrest logo 600 mm x 2: ${r.utpris.toFixed(0)} mot kalkulatoren ${f.utpris.toFixed(0)}`);
 
+  // ulåst høyde (Eirik 01.12.2026): samme høyde som logoen gir samme pris, høyere høyde strekker motivet
+  {
+    const naturlig = L.hoyde * 600 / 1000;
+    const lik = await prisSkilt({ type: "utfrest", pdf: logo, breddeMm: 600, hoydeMm: naturlig, antall: 2, plate: PVC, print: false, kilder });
+    const hoy = await prisSkilt({ type: "utfrest", pdf: logo, breddeMm: 600, hoydeMm: naturlig * 2, antall: 2, plate: PVC, print: false, kilder });
+    sjekk(lik.ok && Math.abs(lik.utpris - r.utpris) < 0.5, `utfrest med logoens egen høyde gir samme pris (${lik.utpris.toFixed(0)})`);
+    sjekk(hoy.ok && hoy.utpris > r.utpris, `utfrest strukket til dobbel høyde koster mer (${hoy.utpris.toFixed(0)} mot ${r.utpris.toFixed(0)})`);
+  }
+
   // mangler: ingen pris, ingen reserveverdi
   const m1 = await prisSkilt({ type: "plate", breddeMm: 600, hoydeMm: 400, antall: 1, plate: { ...VIKU, fres_pass: null }, kilder });
   sjekk(!m1.ok && m1.utpris === 0 && m1.mangler.some((x) => /pass/.test(x)), `plate uten fresedata gir ingen pris (${m1.mangler.join(", ")})`);
