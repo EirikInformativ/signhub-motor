@@ -100,6 +100,11 @@ export async function byggKorrektur(b: FresBestilling, j: FresJobb): Promise<Uin
     ["Spesifikasjon", `${b.plate.navn}, ${F.overflate}`]];
   if (b.fals) rader.push(["Utførelse", "Fals rundt ytterkanten"]);
   if (j.delt) rader.push(["Utførelse", `Delt i ${j.delt.deler.length} deler som monteres kant i kant: ${j.delt.deler.map((x) => `${x.navn} ${Math.round(x.mm[0])} x ${Math.round(x.mm[1])} mm`).join(", ")}`]);
+  for (const sk of j.skjot ?? []) {
+    const d = F.L.deler.find((x) => x.id === sk.del); if (!d) continue;
+    const [a0, b0, a1, b1] = bbox(d.geo), langs = a1 - a0 >= b1 - b0;
+    rader.push(["Utførelse", `Elementet på ${Math.round(Math.max(a1 - a0, b1 - b0))} mm skjøtes i ${sk.stykker} deler, ${langs ? "loddrett" : "vannrett"} skjøt (stiplet rødt)`]);
+  }
   rader.push(["Dato", dato()]);
   let y = 112;
   for (const [k, v] of rader) { T(t, LM, y, k, "bold", 9.5); for (const l of brytLinje(t.reg, v, 9.5, RM - LM - 74)) { T(t, LM + 74, y, l, "reg", 9.5); y += 13; } y += 2; }
@@ -109,6 +114,15 @@ export async function byggKorrektur(b: FresBestilling, j: FresJobb): Promise<Uin
   const w = B * s, h = H * s, x0 = 595.276 / 2 - w / 2;
   await tegnLogo(t, doc, b, F, x0, TOPY, s);
   // delt skilt: skjoetene stiplet, med delenes navn
+  // skjoette elementer: kuttene stiplet paa tvers av elementet
+  for (const sk of j.skjot ?? []) {
+    const d = F.L.deler.find((x) => x.id === sk.del); if (!d) continue;
+    const [a0, b0, a1, b1] = bbox(d.geo), langs = a1 - a0 >= b1 - b0, Hl = F.L.hoyde;
+    for (const k of sk.kuttMm) {
+      if (langs) Lj(t, [x0 + (a0 + k) * s, TOPY + (Hl - b1) * s - 6], [x0 + (a0 + k) * s, TOPY + (Hl - b0) * s + 6], 0.8, RED, [4, 3]);
+      else Lj(t, [x0 + a0 * s - 6, TOPY + (Hl - (b0 + k)) * s], [x0 + a1 * s + 6, TOPY + (Hl - (b0 + k)) * s], 0.8, RED, [4, 3]);
+    }
+  }
   if (j.delt?.kutt) {
     let X = 0; for (const v of j.delt.kutt.xs.slice(0, -1)) { X += v; Lj(t, [x0 + X * s, TOPY], [x0 + X * s, TOPY + h], 0.8, RED, [4, 3]); }
     let Y = 0; for (const v of j.delt.kutt.ys.slice(0, -1)) { Y += v; Lj(t, [x0, TOPY + h - Y * s], [x0 + w, TOPY + h - Y * s], 0.8, RED, [4, 3]); }

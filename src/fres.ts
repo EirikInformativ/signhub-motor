@@ -1182,7 +1182,7 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
         ut.felt = lagFelt(inniP, union(...pa), r!.sentre, r!.thru, adv);
         ut.kiss = kissLinjer(ut.felt, r!.thru);
         const t = plasserTekst(ut.felt);
-        if (t) { ut.tekst = t.ops; ut.tekstStr = t.size; } else adv.push("Fant ikke plass til FJERN MEG-teksten.");
+        if (t) { ut.tekst = t.ops; ut.tekstStr = t.size; } else console.info("signhub-motor: FJERN MEG-feltet er for lite til teksten, feltet staar gult uten tekst");
       }
       }
     }
@@ -1197,7 +1197,7 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
         ut.felt = lagFelt(inni, gruppe, merker, thru, adv);
         ut.kiss = kissLinjer(ut.felt, thru);
         const t = plasserTekst(ut.felt);
-        if (t) { ut.tekst = t.ops; ut.tekstStr = t.size; } else adv.push("Fant ikke plass til FJERN MEG-teksten.");
+        if (t) { ut.tekst = t.ops; ut.tekstStr = t.size; } else console.info("signhub-motor: FJERN MEG-feltet er for lite til teksten, feltet staar gult uten tekst");
       }
     }
     // kontroll med eksakt geometri
