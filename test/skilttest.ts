@@ -67,8 +67,10 @@ async function main() {
   {
     const naturlig = L.hoyde * 600 / 1000;
     const lik = await prisSkilt({ type: "utfrest", pdf: logo, breddeMm: 600, hoydeMm: naturlig, antall: 2, plate: PVC, print: false, kilder });
-    const hoy = await prisSkilt({ type: "utfrest", pdf: logo, breddeMm: 600, hoydeMm: naturlig * 2, antall: 2, plate: PVC, print: false, kilder });
+    const hoy = await prisSkilt({ type: "utfrest", pdf: logo, breddeMm: 600, hoydeMm: naturlig * 2, laast: false, antall: 2, plate: PVC, print: false, kilder });
     sjekk(lik.ok && Math.abs(lik.utpris - r.utpris) < 0.5, `utfrest med logoens egen høyde gir samme pris (${lik.utpris.toFixed(0)})`);
+    const feilH = await prisSkilt({ type: "utfrest", pdf: logo, breddeMm: 600, hoydeMm: naturlig * 4, antall: 2, plate: PVC, print: false, kilder });
+    sjekk(feilH.ok && Math.abs(feilH.utpris - r.utpris) < 0.5 && Math.abs((feilH.hoydeMm ?? 0) - naturlig) < 0.5, `låst: hoydeMm fra appen overses, logoens høyde brukes (${feilH.hoydeMm?.toFixed(1)} mm)`);
     sjekk(hoy.ok && hoy.utpris > r.utpris, `utfrest strukket til dobbel høyde koster mer (${hoy.utpris.toFixed(0)} mot ${r.utpris.toFixed(0)})`);
   }
 

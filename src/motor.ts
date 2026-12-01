@@ -35,7 +35,7 @@ export type { BilSkisseLest, BilElement, BilFarge, BilValg } from "./bilmotor.ts
 export type { Forhandsvisning, ForhandsvisValg } from "./forhandsvis.ts";
 export type { Felt } from "./skisselayout.ts";
 // skiltene i SignHub (Fase 7 steg 1, Eirik 28.11.2026): 140100 Plateskilt og 140300 Utfrest skilt
-export { prisSkilt, lagSkiltFiler, skiltSatser, skiltPlate, skiltOppsettStandard } from "./skilt.ts";
+export { prisSkilt, lagSkiltFiler, skiltSatser, skiltPlate, skiltOppsettStandard, skiltForhold } from "./skilt.ts";
 export type { SkiltBestilling, SkiltKilder, SkiltPris } from "./skilt.ts";
 
 /** Under denne tynneste detaljen lar motivet seg ikke luke. */

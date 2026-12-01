@@ -34,6 +34,9 @@ export interface SkiltBestilling {
   /** plate uten fil: høyden. Utfrest: settes den, og avviker den fra logoens forhold, strekkes motivet i
    *  høyden til målet (låsen åpnet på linja, Eirik 01.12.2026). Ellers følger høyden av fila. */
   hoydeMm?: number;
+  /** utfrest: false = låsen er åpnet på linja, og hoydeMm strekker motivet. Ellers brukes logoens egen høyde
+   *  og hoydeMm overses (appen sendte høyden fra et annet forhold, og 6200 mm ble 5461 mm høy, Eirik 01.12.2026). */
+  laast?: boolean;
   antall: number;
   /** komponentvare-raden for platen (kategori Plater) */
   plate: any;
@@ -55,6 +58,8 @@ export interface SkiltPris {
   utpris: number; innpris: number; innprisOverhead: number; dg: number;
   utprisPerStk: number; innprisPerStk: number;
   vei: string; plater: number;
+  /** utfrest: logoens høyde / bredde slik fresemotoren leser den (bruk denne for låste mål), og høyden i mm som er regnet */
+  forhold?: number; hoydeMm?: number;
   linjer: FresPris["linjer"]; arbeid: FresPris["arbeid"];
 }
 
@@ -183,7 +188,7 @@ async function planlegg2(x: SkiltBestilling): Promise<Plan | { mangler: string[]
     let L: any = await lesDeler(pdf.slice(0), 1000);
     // ulåst på linja: motivet strekkes i høyden til målene (som i skiltkalkulatoren)
     const hy = Number(x.hoydeMm);
-    if (hy > 0 && L.hoyde > 0) {
+    if (x.laast === false && hy > 0 && L.hoyde > 0) {
       const fy = (hy / x.breddeMm) / (L.hoyde / 1000);
       if (Math.abs(fy - 1) > 1e-3) { pdf = await strekk(pdf, fy); L = await lesDeler(pdf.slice(0), 1000); }
     }
@@ -211,7 +216,8 @@ export async function prisSkilt(x: SkiltBestilling): Promise<SkiltPris> {
     return { ok: true, mangler: [], advarsler: [...p.advarsler, ...((p.j as any).advarsler ?? [])],
       utpris: r.utpris, innpris: r.innpris, innprisOverhead: r.innprisOverhead, dg: r.dg,
       utprisPerStk: r.utpris / antall, innprisPerStk: r.innpris / antall,
-      vei: String((p.j as any).vei ?? (x.type === "plate" ? "skilt" : "fres")), plater: p.j.plater.length, linjer: r.linjer, arbeid: r.arbeid };
+      vei: String((p.j as any).vei ?? (x.type === "plate" ? "skilt" : "fres")), plater: p.j.plater.length, linjer: r.linjer, arbeid: r.arbeid,
+      ...(x.type === "utfrest" && (p.j as any).maal?.hoydeMm > 0 ? { hoydeMm: (p.j as any).maal.hoydeMm, forhold: (p.j as any).maal.hoydeMm / x.breddeMm } : {}) };
   } catch (e: any) {
     const m = String(e?.message ?? e);
     if (/SweepLine|segment #|undefined|null|TypeError/i.test(m)) { console.error("Skiltmotoren, intern feil:", e); return tom([], ["Motoren klarte ikke å regne ut dette skiltet. Prøv en litt annen bredde, eller send fila til Eirik."]); }
@@ -237,4 +243,10 @@ export function skiltOppsettStandard(): Record<string, any> {
   const o: any = Object.fromEntries(n.map((k) => [k, s[k]]));
   o.printMinM2 = 0;
   return o;
+}
+
+/** Logoens høyde / bredde slik fresemotoren leser den (omriss, klipp). Brukes for låste mål på skiltlinja. */
+export async function skiltForhold(pdf: Uint8Array): Promise<number> {
+  const L: any = await lesDeler(pdf.slice(0), 1000);
+  return L.hoyde > 0 ? L.hoyde / 1000 : 0;
 }
