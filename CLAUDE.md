@@ -847,12 +847,15 @@ ikoner skilt fra tekstene sine, eller panserlogoen forfra i oppsettet.
 som bare er skalert, en lakkert bil der bilens linjer kommer som dekor,
 eller en dekor som ligger dobbelt fordi en klippet kopi telles med.
 
-**Strek i fresefila meldes** (Eirik 01.12.2026, Innovex 310562: INNOVEX var tegnet som cyan omriss).
-Fresemotoren leser en strek som en tynn flate, så omriss ble frest langs begge kantene og printet.
-`harStrek` i `src/fres.ts` ser etter strek i det som tegnes (side og Form XObjects) og gir varselet
-«Logoen har strek (stroke) ...». Motoren gjetter ikke hva streken betyr; designerne gjør den om til
-flater. Plateprint med hvite elementer innenfor printflaten får nå FJERN MEG-felt som gruppemodus.
-`test/frestest.ts` vokter begge.
+**Omriss i fresefila er fresebane** (Eirik 01.12.2026, Innovex 310562: INNOVEX var tegnet som cyan
+omriss, bare strek). En bane som bare strekes (`S`/`s`, ikke `B`) leses i fresemotoren som et omriss:
+den fylles langs midten av streken med partallsregelen, så punsene blir hull og ikke egne objekter, og
+legges nederst i platens farge, så den ikke maler over fargene (`settStrekOmriss` i `src/pdfbaner.ts`,
+bare fresemotoren; skjæremotoren leser strek som før). Streken tas ut av printet, og fargene trekkes
+`halvStrekMm` ekstra ut, så utfallende er 2 mm fra fresebanen. Strek på fylte baner (`B`, Martine) står.
+**Printplater og hvite elementer hver for seg:** i plateprint med elementer uten print legges de
+printede ut alene og resten på egne plater, så ingen regmerker havner på et hvitt element. Plateprint med
+hvite elementer innenfor printflaten får ellers FJERN MEG-felt. `test/frestest.ts` vokter dette.
 
 ## Ikke endre
 

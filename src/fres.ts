@@ -7,7 +7,7 @@
  * Print+kiss+thru), én fresefil per plate, og tallene prisen regnes av.
  * Alt er mm med y oppover, platen ligger med lengden (1560) langs x.
  */
-import { hentGeometriPerFarge, hentMalt, type MultiPoly, type Poly } from "./pdfbaner.ts";
+import { hentGeometriPerFarge, hentMalt, settStrekOmriss, omrissHalvStrekPt, type MultiPoly, type Poly } from "./pdfbaner.ts";
 import { kjorJobb, analyserFil } from "./motor.ts";
 import { PDFDict, PDFDocument, PDFName, PDFRawStream, PDFArray, decodePDFRawStream } from "pdf-lib";
 import {
@@ -191,6 +191,8 @@ export interface PlateUtlegg {
   kappL?: { y: number; x0: number; x1: number };
 }
 export interface FresJobb {
+  /** halv strekbredde i mm for omriss (bare strek) i logoen; printet trekkes så langt ekstra ut */
+  halvStrekMm?: number;
   /** gruppe: print rundt de fargede elementene. plateprint: hele utlegget printes per plate.
    *  folie: innfarget folie over platen, ingen print. */
   modus: "gruppe" | "plateprint" | "folie";
@@ -326,9 +328,15 @@ export async function lesDeler(pdf: Uint8Array, breddeMm: number): Promise<Await
 async function lesDelerFersk(pdf: Uint8Array, breddeMm: number) {
   // klippebanene teller: gradienttrinn klippet til en ellipse er ellipsen (Naerbutikken, Eirik 27.11.2026).
   // Bare naar et klipp faktisk skjaerer noe, leses fila paa den nye maaten; ellers som foer.
-  const mm = await hentMalt(pdf, 1);
-  const kutter = mm.malt.some((m) => m.klipp && m.flate.length && (() => { const [a0, b0, a1, b1] = bbox(m.flate), [c0, d0, c1, d1] = bbox(m.klipp![m.klipp!.length - 1]); return a0 < c0 - 0.5 || b0 < d0 - 0.5 || a1 > c1 + 0.5 || b1 > d1 + 0.5; })());
-  const g = kutter ? lagFraMalt(mm) : await hentGeometriPerFarge(pdf, 1);
+  // bare-strek er omriss: fylles langs midten, punsene blir hull (Eirik 01.12.2026, Innovex 310562)
+  let mm: Awaited<ReturnType<typeof hentMalt>>, g: any, halvPt = 0;
+  settStrekOmriss(true);
+  try {
+    mm = await hentMalt(pdf, 1);
+    halvPt = omrissHalvStrekPt();
+    const kutter = mm.malt.some((m) => m.klipp && m.flate.length && (() => { const [a0, b0, a1, b1] = bbox(m.flate), [c0, d0, c1, d1] = bbox(m.klipp![m.klipp!.length - 1]); return a0 < c0 - 0.5 || b0 < d0 - 0.5 || a1 > c1 + 0.5 || b1 > d1 + 0.5; })());
+    g = kutter ? lagFraMalt(mm) : await hentGeometriPerFarge(pdf, 1);
+  } finally { settStrekOmriss(false); }
   const gradient = await harGradient(pdf);
   const strek = await harStrek(pdf);
   const [X0, Y0, X1] = g.bbox;
@@ -366,7 +374,7 @@ async function lesDelerFersk(pdf: Uint8Array, breddeMm: number) {
       objekter: 1, hull: poly.length - 1,
     });
   });
-  return { k, X0, Y0, deler, lag, gradient, strek, grupper: grupper(deler), levendeTekst: g.levendeTekst, hoyde: (g.bbox[3] - Y0) * k };
+  return { k, X0, Y0, deler, lag, gradient, strek, halvStrekMm: halvPt * k, grupper: grupper(deler), levendeTekst: g.levendeTekst, hoyde: (g.bbox[3] - Y0) * k };
 }
 
 export interface Gruppe { id: number; navn: string; deler: number[]; bbox: [number, number, number, number] }
@@ -1009,7 +1017,6 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
   const adv: string[] = [];
   // plateskilt: teksten printes med resten av artboardet, den skal ikke freses
   if (L.levendeTekst && !b.plateskilt) adv.push("Logoen har levende tekst som ikke er gjort om til kurver. Den er IKKE med i fresefilene.");
-  if ((L as any).strek && !b.plateskilt) adv.push("Logoen har strek (stroke). Motoren regner streken som en tynn flate som freses og printes. Er streken en hjelpelinje eller et omriss for fresing, gjør den om til flater eller fjern den før prising.");
   const antall = Math.max(1, b.antall ?? 1);
   const lik = (a: string, c: string) => {
     if (c === "klar") return false;
@@ -1077,6 +1084,17 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
     folieFarge = folieFarger[0];
   }
   const soneAv = new Map(folieDeler.map((d) => [d.id, soneNokkel.get(d.id) ?? d.farge]));
+  // printplater og hvite elementer hver for seg (Eirik 01.12.2026, Innovex 6200): regmerkene legges etter
+  // utlegget, så et hvitt element kunne havne under et regmerke (0 mm) eller under printet. De printede
+  // elementene legges ut alene, de andre på egne plater uten print.
+  if (modus === "plateprint" && b.delValg && !folieDeler.length && L.deler.some((d) => d.print) && L.deler.some((d) => !d.print)) {
+    const del = (pr: boolean) => { const D = L.deler.filter((d) => d.print === pr); return { ...L, deler: D, grupper: grupper(D) }; };
+    const dvP = Object.fromEntries(L.deler.filter((d) => d.print).map((d) => [d.id, "print" as const]));
+    const dvH = Object.fromEntries(L.deler.filter((d) => !d.print).map((d) => [d.id, "ingen" as const]));
+    const jp = await planleggEtSett({ ...b, delValg: dvP }, del(true) as any);
+    const jh = await planleggEtSett({ ...b, delValg: dvH }, del(false) as any);
+    return { ...jp, modus: "plateprint", deler: L.deler, plater: [...jp.plater, ...jh.plater], advarsler: [...new Set([...adv, ...jp.advarsler, ...jh.advarsler])] };
+  }
   PRINT_SONE_SPERRES = modus === "plateprint";
   KANT_X = modus === "plateprint" ? FRES_GEO.platekant + FRES_GEO.regSide + 2 * FRES_GEO.regR + FRES_GEO.thruUtenfor + 2 : FRES_GEO.platekant;
   const printDeler = modus === "plateprint" ? [] : L.deler.filter((d) => d.print);
@@ -1208,7 +1226,7 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
   });
   return {
     modus, folieFarge, folieFarger,
-    k: L.k, X0: L.X0, Y0: L.Y0, deler: L.deler, gruppe, merkerLokalt: merker, thru, plater, advarsler: adv,
+    k: L.k, X0: L.X0, Y0: L.Y0, halvStrekMm: (L as any).halvStrekMm ?? 0, deler: L.deler, gruppe, merkerLokalt: merker, thru, plater, advarsler: adv,
     maal: { breddeMm: b.breddeMm, hoydeMm: L.hoyde },
   };
 }

@@ -415,20 +415,28 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
   }
 }
 
-// strek (stroke) i logoen meldes; Innovex 310562 hadde INNOVEX tegnet som omriss (Eirik 01.12.2026)
+// omriss (bare strek) er fresebane, ikke tynn flate: Innovex 310562 har INNOVEX tegnet som cyan omriss (Eirik 01.12.2026)
 {
   const pdfS = new Uint8Array(readFileSync("310562.pdf"));
   sjekk(await harStrek(pdfS) && !(await harStrek(new Uint8Array(readFileSync("innovex.pdf")))), "strek: 310562 har strek, innovex.pdf ikke");
-  // printplater med hvite elementer innenfor printflaten faar FJERN MEG-felt (plateprint)
   const Ls: any = await lesFor({ pdf: pdfS, breddeMm: 6200, plate } as any);
+  const bokst = Ls.deler.filter((d: any) => !d.flerfarget);
+  sjekk(Ls.deler.length === 8 && bokst.length === 7, `omriss: ikon + 7 bokstaver (fikk ${Ls.deler.length}, ${bokst.length} bokstaver)`);
+  sjekk(bokst.every((d: any) => !d.farget), "omriss: bokstavene har platens farge (ikke print)");
+  sjekk(bokst.filter((d: any) => d.hull === 1).length === 1, "omriss: punsen i O er hull, ikke eget objekt");
+  sjekk(Math.abs(Ls.halvStrekMm - 2.04) < 0.1, `omriss: halv strek ${Ls.halvStrekMm.toFixed(2)} mm`);
+  // printplater med hvite elementer innenfor printflaten faar FJERN MEG-felt (plateprint)
   const dv = Object.fromEntries(Ls.deler.map((d: any) => [d.id, d.flerfarget ? "print" : "ingen"]));
   const js: any = await planleggFres({ pdf: pdfS, breddeMm: 6200, plate, ordrenr: "999999", produkt: "Logo", foliekode: "3165-215M", delValg: dv } as any);
-  sjekk(js.advarsler.some((a: string) => a.startsWith("Logoen har strek")), "strek: varsel på 310562");
+  sjekk(!js.advarsler.some((a: string) => /strek/i.test(a)), "omriss: ingen strek-melding når omrisset er lest");
   for (const [i, p] of js.plater.entries()) {
     if (!p.thru) continue;
     const inne = p.plasseringer.filter((q: any) => q.del >= 0 && !js.deler.find((d: any) => d.id === q.del)?.print && snitt(q.geo, rekt(...p.thru)).length).length;
     sjekk(!inne || !!p.felt?.length, `plateprint plate ${i + 1}: ${inne} hvite i printflaten, FJERN MEG-felt ${p.felt?.length ?? 0}`);
   }
+  const fl = await byggAlle({ pdf: pdfS, breddeMm: 6200, plate, ordrenr: "999999", produkt: "Logo", foliekode: "3165-215M", delValg: dv } as any, js);
+  const pr = fl.find((f) => /Print/.test(f.navn))!;
+  sjekk(!!pr && !/[\s\]](S|s)\s/.test(new TextDecoder("latin1").decode(pr.data).replace(/stream[\s\S]*?endstream/g, (m) => m)), "omriss: streken er tatt ut av printet");
 }
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
 console.log("alt ok");

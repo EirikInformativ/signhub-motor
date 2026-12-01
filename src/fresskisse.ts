@@ -204,11 +204,16 @@ export async function byggProduksjonsskisse(b: FresBestilling, j: FresJobb, file
   Lj(t, [LM, 76], [RM, 76]);
   const print = filer.filter((f) => /Print/.test(f.navn)).map((f) => f.navn), fres = filer.filter((f) => / Fres /.test(f.navn)).map((f) => f.navn);
   const lag = filer.filter((f) => /Kiss|Appliser/.test(f.navn) && !/Print/.test(f.navn)).map((f) => f.navn);
+  // kort: ett navn per filtype, ikke alle delene etter hverandre (Eirik 01.12.2026: «altfor mye tekst»)
+  const kort = (navn: string[]) => {
+    const baser = [...new Set(navn.map((n) => n.replace(/ del \d+ av \d+/, "").replace(/\.pdf$/, "")))];
+    return baser.map((bn) => { const n = navn.filter((x) => x.replace(/ del \d+ av \d+/, "").replace(/\.pdf$/, "") === bn).length; return n > 1 ? `${bn} (${n} filer)` : bn; }).join(", ");
+  };
   const linjer: [string, string][] = [["Materiale", `${b.plate.navn}, ${F.overflate}`]];
-  if (print.length) linjer.push(["Printfil", print.join(", ")]);
-  if (fres.length) linjer.push(["Fresefiler", fres.join(", ")]);
-  if (lag.length) linjer.push(["Folie oppå", lag.join(", ")]);
-  linjer.push(["Mål", "mm"]);
+  if (print.length) linjer.push([print.length > 1 ? "Printfiler" : "Printfil", kort(print)]);
+  if (fres.length) linjer.push([fres.length > 1 ? "Fresefiler" : "Fresefil", kort(fres)]);
+  if (lag.length) linjer.push(["Folie oppå", kort(lag)]);
+  linjer.push(["Mål", `${Math.round(b.breddeMm)} x ${Math.round(F.L.hoyde)} mm`]);
   let y = 94;
   for (const [k, v] of linjer) { T(t, LM, y, k, "bold", 9); for (const l of brytLinje(t.reg, v, 8.5, RM - LM - 62)) { T(t, LM + 62, y, l, "reg", 8.5); y += 11.5; } y += 2; }
   // bunnfeltet fra korrekturmalen (DESIGN ©UTKAST, juridisk tekst, logo) over hele bredden

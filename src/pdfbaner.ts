@@ -498,13 +498,23 @@ function hvitOp(op: string, tall: number[]): boolean | null {
 
 const TOKEN = /\/[^\s/[\]<>(){}]+|<<|>>|\[|\]|[^\s[\]<>(){}/]+/g;
 
-interface Malt { ringer: Ring[]; hvit: boolean; hex: string; klipp?: MultiPoly[] }
+interface Malt { ringer: Ring[]; hvit: boolean; hex: string; klipp?: MultiPoly[]; omriss?: boolean }
 /**
  * Klippebaner (W/W*) tas med bare naar kalleren ber om det (fresemotoren, Eirik 27.11.2026:
  * Naerbutikken-logoen er gradienttrinn som er mye stoerre enn ellipsen de klippes til).
  * Skjaeremotoren leser fortsatt uten klipp, slik den alltid har gjort.
  */
 let MED_KLIPP = false;
+/**
+ * Bare strek (S/s), ingen fyll: et omriss, ikke en tynn flate (fresemotoren, Eirik 01.12.2026, Innovex
+ * 310562: INNOVEX tegnet som cyan omriss, og punsen i O ble et eget objekt). Banen fylles langs midten av
+ * streken med partallsregelen, så punsene blir hull, og legges nederst som platens farge: den gjør motivet
+ * større der den stikker ut, men maler ikke over fargene. Skjæremotoren leser strek som før.
+ */
+let STREK_OMRISS = false;
+let OMRISS_HALV_PT = 0;
+export function settStrekOmriss(v: boolean) { STREK_OMRISS = v; OMRISS_HALV_PT = 0; }
+export function omrissHalvStrekPt() { return OMRISS_HALV_PT; }
 
 function gaa(data: string, res: PDFDict | undefined, ctm: Mat, tol: number,
              dybde: number, ut: Malt[], klipp0: MultiPoly[] | null = null) {
@@ -608,7 +618,11 @@ function gaa(data: string, res: PDFDict | undefined, ctm: Mat, tol: number,
       if (pending.length) {
         const kl = klipp ?? undefined;
         if (MALE_FYLL.has(op)) ut.push({ ringer: pending, hvit, hex: tilHex(farge), klipp: kl });
-        if (MALE_STREK.has(op)) {
+        if (MALE_STREK.has(op) && STREK_OMRISS && !MALE_FYLL.has(op)) {
+          const sk = Math.sqrt(Math.abs(cur[0] * cur[3] - cur[1] * cur[2])) || 1;
+          OMRISS_HALV_PT = Math.max(OMRISS_HALV_PT, (bredde * sk) / 2);
+          ut.push({ ringer: pending, hvit: true, hex: "#FFFFFF", klipp: klipp ?? undefined, omriss: true } as Malt);
+        } else if (MALE_STREK.has(op)) {
           // strekbredden star i brukerrommet og ma folge med skaleringen
           const sk = Math.sqrt(Math.abs(cur[0] * cur[3] - cur[1] * cur[2])) || 1;
           const r = strekTilRinger(pending, lukket, bredde * sk, cap, join, miter);
@@ -904,6 +918,8 @@ async function lesMalt(pdf: Uint8Array, skala: number, sagMm: number, medKlipp =
   const malt: Malt[] = [];
   MED_KLIPP = medKlipp;
   try { gaa(innhold, page.node.Resources(), ID, tol, 0, malt); } finally { MED_KLIPP = false; }
+  // omrissene nederst: de gir formen, fargene oppå beholder sin (se STREK_OMRISS)
+  if (malt.some((m) => m.omriss)) return { malt: [...malt.filter((m) => m.omriss), ...malt.filter((m) => !m.omriss)], levendeTekst };
   return { malt, levendeTekst };
 }
 

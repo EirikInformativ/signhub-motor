@@ -224,7 +224,11 @@ export async function byggPrintfil(b: FresBestilling, j: FresJobb, plateNr: numb
     innhold = innhold.replace(re, "");
   }
   const kPt = j.k;
-  const ut = utfallende(innhold, FRES_GEO.bleed, kPt);
+  // omriss (bare strek) er fresebanen, ikke trykk: streken tas ut av printet, og fargene som slutter en halv
+  // strek innenfor fresebanen trekkes ut tilsvarende lenger, så utfallende blir 2 mm fra fresebanen
+  const halv = (j as any).halvStrekMm ?? 0;
+  if (halv > 0) innhold = innhold.replace(/(^|[\s\]\)>])(S|s)(?=[\s\[\(\/<]|$)/g, "$1n");
+  const ut = utfallende(innhold, FRES_GEO.bleed + halv, kPt);
 
   const cm = `${f(kPt * PT)} 0 0 ${f(kPt * PT)} ${f((-j.X0 * kPt - tx0) * PT + h)} ${f((-j.Y0 * kPt - ty0) * PT + h)} cm`;
   const mmCm = `${f(PT)} 0 0 ${f(PT)} ${f(-tx0 * PT + h)} ${f(-ty0 * PT + h)} cm`;
