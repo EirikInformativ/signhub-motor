@@ -9,7 +9,7 @@
  */
 import { hentGeometriPerFarge, hentMalt, type MultiPoly, type Poly } from "./pdfbaner.ts";
 import { kjorJobb, analyserFil } from "./motor.ts";
-import { PDFDict, PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
+import { PDFDict, PDFDocument, PDFName, PDFRawStream, PDFArray, decodePDFRawStream } from "pdf-lib";
 import {
   avstand, arealMp, bbox, buffer, diff, flytt, forenkle, inniMp, omkretsMp, rastrer,
   rekt, roter, sirkel, snitt, stripe, union, type Pt,
@@ -245,6 +245,42 @@ export async function harGradient(pdf: Uint8Array): Promise<boolean> {
 }
 
 /**
+ * Har logoen strek (stroke)? Fresemotoren leser en strek som en tynn farget flate: bokstaver tegnet som
+ * omriss blir freset langs begge kantene av streken og printet (Innovex 310562, Eirik 01.12.2026). Motoren
+ * gjetter ikke hva streken betyr; den melder fra, og designeren gjør streken om til flater eller fjerner den.
+ * Bare innholdet som tegnes (sidens innhold og Form XObjects), ikke Illustrators egne data.
+ */
+export async function harStrek(pdf: Uint8Array): Promise<boolean> {
+  try {
+    const doc = await PDFDocument.load(pdf, { ignoreEncryption: true, updateMetadata: false });
+    const sett = new Set<unknown>();
+    const tekst = (st: PDFRawStream) => { try { return new TextDecoder("latin1").decode(decodePDFRawStream(st).decode()); } catch { return ""; } };
+    const strek = /(?:^|[\s\]\)>])(?:S|s|B\*?|b\*?)(?=[\s\[\(\/<]|$)/;
+    const les = (innhold: unknown, res: unknown): boolean => {
+      const strommer: PDFRawStream[] = [];
+      const lu = (x: unknown) => (x && (x as any).constructor?.name === "PDFRef" ? doc.context.lookup(x as any) : x);
+      const c = lu(innhold);
+      if (c instanceof PDFRawStream) strommer.push(c);
+      else if (c instanceof PDFArray) for (const e of c.asArray()) { const v = lu(e); if (v instanceof PDFRawStream) strommer.push(v); }
+      for (const st of strommer) {
+        const t = tekst(st).replace(/\((?:\\.|[^\\)])*\)/g, "()");   // tekst i strenger teller ikke
+        if (strek.test(t)) return true;
+      }
+      const r = lu(res);
+      const xo = r instanceof PDFDict ? lu(r.get(PDFName.of("XObject"))) : null;
+      if (xo instanceof PDFDict) for (const [, ref] of xo.entries()) {
+        if (sett.has(ref)) continue; sett.add(ref);
+        const f = lu(ref);
+        if (f instanceof PDFRawStream && f.dict.get(PDFName.of("Subtype"))?.toString() === "/Form" && les(f, f.dict.get(PDFName.of("Resources")))) return true;
+      }
+      return false;
+    };
+    for (const page of doc.getPages()) if (les(page.node.get(PDFName.of("Contents")), page.node.Resources())) return true;
+  } catch { /* lar seg ikke lese: ingen melding */ }
+  return false;
+}
+
+/**
  * Fargelag fra maleoperasjonene med klipp, alt i clipper-lib (polygon-clipping taaler ikke
  * hundrevis av gradienttrinn som deler kanter). Naere farger (inntil 24 per kanal) slaas sammen,
  * saa en gradient blir noen faa lag. Malerrekkefoelge: det som males sist, dekker det under.
@@ -294,6 +330,7 @@ async function lesDelerFersk(pdf: Uint8Array, breddeMm: number) {
   const kutter = mm.malt.some((m) => m.klipp && m.flate.length && (() => { const [a0, b0, a1, b1] = bbox(m.flate), [c0, d0, c1, d1] = bbox(m.klipp![m.klipp!.length - 1]); return a0 < c0 - 0.5 || b0 < d0 - 0.5 || a1 > c1 + 0.5 || b1 > d1 + 0.5; })());
   const g = kutter ? lagFraMalt(mm) : await hentGeometriPerFarge(pdf, 1);
   const gradient = await harGradient(pdf);
+  const strek = await harStrek(pdf);
   const [X0, Y0, X1] = g.bbox;
   const k = breddeMm / (X1 - X0);
   const tilMm = (mp: MultiPoly): MultiPoly =>
@@ -329,7 +366,7 @@ async function lesDelerFersk(pdf: Uint8Array, breddeMm: number) {
       objekter: 1, hull: poly.length - 1,
     });
   });
-  return { k, X0, Y0, deler, lag, gradient, grupper: grupper(deler), levendeTekst: g.levendeTekst, hoyde: (g.bbox[3] - Y0) * k };
+  return { k, X0, Y0, deler, lag, gradient, strek, grupper: grupper(deler), levendeTekst: g.levendeTekst, hoyde: (g.bbox[3] - Y0) * k };
 }
 
 export interface Gruppe { id: number; navn: string; deler: number[]; bbox: [number, number, number, number] }
@@ -972,6 +1009,7 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
   const adv: string[] = [];
   // plateskilt: teksten printes med resten av artboardet, den skal ikke freses
   if (L.levendeTekst && !b.plateskilt) adv.push("Logoen har levende tekst som ikke er gjort om til kurver. Den er IKKE med i fresefilene.");
+  if ((L as any).strek && !b.plateskilt) adv.push("Logoen har strek (stroke). Motoren regner streken som en tynn flate som freses og printes. Er streken en hjelpelinje eller et omriss for fresing, gjør den om til flater eller fjern den før prising.");
   const antall = Math.max(1, b.antall ?? 1);
   const lik = (a: string, c: string) => {
     if (c === "klar") return false;
@@ -1119,6 +1157,15 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
       const [a0, b0, a1, b1] = r!.thru;
       if (a0 < 0 || b0 < 0 || a1 > b.plate.lengde || b1 > b.plate.bredde) adv.push("Printflaten med regmerker går utenfor platen.");
       if (Math.min(a1 - a0, b1 - b0) > FRES_GEO.maksPrint) adv.push(`Printflaten er ${(a1 - a0).toFixed(0)} x ${(b1 - b0).toFixed(0)} mm, bredere enn ${FRES_GEO.maksPrint} mm på begge ledd.`);
+      // elementer uten print som ligger innenfor printflaten: folien over dem trekkes av før fresing (FJERN MEG),
+      // som i gruppemodus (Innovex 6200, 310562: I-en lå under printet uten felt)
+      const inniP = P.pl.filter((q) => q.del >= 0 && !L.deler.find((d) => d.id === q.del)?.print && snitt(q.geo, rekt(...r!.thru)).length).map((q) => q.geo);
+      if (inniP.length) {
+        ut.felt = lagFelt(inniP, union(...pa), r!.sentre, r!.thru, adv);
+        ut.kiss = kissLinjer(ut.felt, r!.thru);
+        const t = plasserTekst(ut.felt);
+        if (t) { ut.tekst = t.ops; ut.tekstStr = t.size; } else adv.push("Fant ikke plass til FJERN MEG-teksten.");
+      }
       }
     }
     const g = P.pl.find((p) => p.del < 0);

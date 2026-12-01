@@ -847,6 +847,13 @@ ikoner skilt fra tekstene sine, eller panserlogoen forfra i oppsettet.
 som bare er skalert, en lakkert bil der bilens linjer kommer som dekor,
 eller en dekor som ligger dobbelt fordi en klippet kopi telles med.
 
+**Strek i fresefila meldes** (Eirik 01.12.2026, Innovex 310562: INNOVEX var tegnet som cyan omriss).
+Fresemotoren leser en strek som en tynn flate, så omriss ble frest langs begge kantene og printet.
+`harStrek` i `src/fres.ts` ser etter strek i det som tegnes (side og Form XObjects) og gir varselet
+«Logoen har strek (stroke) ...». Motoren gjetter ikke hva streken betyr; designerne gjør den om til
+flater. Plateprint med hvite elementer innenfor printflaten får nå FJERN MEG-felt som gruppemodus.
+`test/frestest.ts` vokter begge.
+
 ## Ikke endre
 
 `STD_GEO` i `src/produksjonsfil.ts` er målt mot maskinene og skal stå:

@@ -1,14 +1,14 @@
 // Fresemotoren mot fasiten Innovex (ordre 310278): 4000 mm, PVC hvit 19 mm,
 // plater 1560 x 1220. Kjoeres fra test/: npx tsx frestest.ts
 import { readFileSync } from "fs";
-import { planleggFres, FRES_GEO } from "../src/fres.ts";
+import { planleggFres, FRES_GEO, harStrek, lesFor } from "../src/fres.ts";
 import { byggFresFiler as byggAlle } from "../src/frespdf.ts";
 // produksjonsfilene; korrektur og produksjonsskisse proeves for seg nederst
 const byggFresFiler = async (...a: Parameters<typeof byggAlle>) => (await byggAlle(...a)).filter((f) => !/_Korrektur_|_Produksjonsskisse_/.test(f.navn));
 import { prisFres, STD_SATSER, printRull, avslutningMin, print110100Ut } from "../src/frespris.ts";
 import { somPlateskilt, artboard, strekk, planleggSkilt, delPlan } from "../src/fresskilt.ts";
 import { PDFDocument as PD, rgb as RGB } from "pdf-lib";
-import { arealMp, buffer, diff, avstand, union, bbox } from "../src/fresgeo.ts";
+import { arealMp, buffer, diff, avstand, union, bbox, snitt, rekt } from "../src/fresgeo.ts";
 
 async function main() {
 let feil = 0;
@@ -412,6 +412,22 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
     const u = [0.5, 3, 60].map(m => print110100Ut(m, 100, STD_SATSER).kr.toFixed(0));
     sjekk(u.join(",") === "360,482,343", `print-utpris som 110100: trapp 308,2/452,2/287,2 % x materialmultiplikator 0,845 (${u.join(",")})`);
     sjekk(a.join(",") === "5.5,10,15,15", `avslutning 5 min fast + 0,5 per skilt, tak 15 (${a.join(",")})`);
+  }
+}
+
+// strek (stroke) i logoen meldes; Innovex 310562 hadde INNOVEX tegnet som omriss (Eirik 01.12.2026)
+{
+  const pdfS = new Uint8Array(readFileSync("310562.pdf"));
+  sjekk(await harStrek(pdfS) && !(await harStrek(new Uint8Array(readFileSync("innovex.pdf")))), "strek: 310562 har strek, innovex.pdf ikke");
+  // printplater med hvite elementer innenfor printflaten faar FJERN MEG-felt (plateprint)
+  const Ls: any = await lesFor({ pdf: pdfS, breddeMm: 6200, plate } as any);
+  const dv = Object.fromEntries(Ls.deler.map((d: any) => [d.id, d.flerfarget ? "print" : "ingen"]));
+  const js: any = await planleggFres({ pdf: pdfS, breddeMm: 6200, plate, ordrenr: "999999", produkt: "Logo", foliekode: "3165-215M", delValg: dv } as any);
+  sjekk(js.advarsler.some((a: string) => a.startsWith("Logoen har strek")), "strek: varsel på 310562");
+  for (const [i, p] of js.plater.entries()) {
+    if (!p.thru) continue;
+    const inne = p.plasseringer.filter((q: any) => q.del >= 0 && !js.deler.find((d: any) => d.id === q.del)?.print && snitt(q.geo, rekt(...p.thru)).length).length;
+    sjekk(!inne || !!p.felt?.length, `plateprint plate ${i + 1}: ${inne} hvite i printflaten, FJERN MEG-felt ${p.felt?.length ?? 0}`);
   }
 }
 if (feil) { console.log(`${feil} feil`); process.exit(1); }
