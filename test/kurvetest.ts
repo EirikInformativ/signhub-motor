@@ -30,6 +30,14 @@ async function main() {
   sjekk(r6.ok && r6.plater === 2, `6200 mm på hvit 19: ${r6.plater} hele plater (kappet får ikke plass)`);
   const r1 = await prisSkilt({ type: "utfrest", pdf: new Uint8Array(readFileSync("310562.pdf")), breddeMm: 1000, laast: true, antall: 1, plate: pl as any, print: true, kilder });
   sjekk(r1.ok && r1.plater === 1, "1000 mm på hvit 19: én kappet plate");
+  // fila har tegneflate langt større enn det som synes: meldes som usynlige baner (Innovex 02.12.2026)
+  const { writeFileSync } = await import("fs");
+  const { PDFDocument } = await import("pdf-lib");
+  const d = await PDFDocument.load(readFileSync("310562.pdf")); const pg = d.getPage(0); const { width, height } = pg.getMediaBox();
+  pg.setMediaBox(0, 0, width * 4, height); pg.setCropBox(0, 0, width * 4, height);
+  const ru = await prisSkilt({ type: "utfrest", pdf: await d.save(), breddeMm: 1000, laast: true, antall: 1, plate: pl as any, print: true, kilder });
+  sjekk(ru.advarsler.some((a: string) => /tegneflaten/.test(a)), "liten del av tegneflaten synes: advarsel om baner uten fyll eller strek");
+  sjekk(!r1.advarsler.some((a: string) => /tegneflaten/.test(a)), "vanlig fil: ingen slik advarsel");
   if (feil) { console.log(`${feil} feil`); process.exit(1); }
   console.log("alt ok");
 }

@@ -7,6 +7,7 @@ import { planleggSkilt, somPlateskilt, strekk } from "./fresskilt.ts";
 import { byggFresFiler, type FresFil } from "./frespdf.ts";
 import { prisFres, STD_SATSER, type FresSatser, type FresPris } from "./frespris.ts";
 import { tomtSkilt } from "./skiltflate.ts";
+import { PDFDocument } from "pdf-lib";
 
 /** Radene fra SignHub-databasen, uendret. */
 export interface SkiltKilder {
@@ -226,7 +227,18 @@ async function planlegg2(x: SkiltBestilling, hel = false): Promise<Plan | { mang
       if (!somPlate && !x.print) advarsler.push("Logoen har farger som ikke er platens farge, og print er av. De delene blir platens farge.");
     }
     b = { ...felles, pdf, delValg };
-    j = await planlegg(b);
+    // Fyller det som synes bare en liten del av tegneflaten, er resten baner uten fyll og strek
+    // (Innovex 310562, 02.12.2026: INNOVEX lå bare som usynlige baner, bare ikonet kom med og ble 6200 mm bredt)
+    let usynlig = "";
+    try {
+      const pg = (await PDFDocument.load(pdf.slice(0), { ignoreEncryption: true, updateMetadata: false })).getPage(0);
+      const bx = pg.getCropBox();
+      const breddePt = 1000 / L.k;   // L er lest ved 1000 mm, k = mm per pt
+      if (bx.width > 0 && breddePt / bx.width < 0.5)
+        usynlig = `Bare ${Math.round((breddePt / bx.width) * 100)} % av tegneflaten i fila synes. Baner uten fyll eller strek kommer ikke med: gi dem fyll i platens farge (for eksempel hvit) og last opp fila på nytt.`;
+    } catch { /* ingen sidestørrelse: ingen kontroll */ }
+    if (usynlig) advarsler.push(usynlig);
+    try { j = await planlegg(b); } catch (e: any) { if (usynlig) throw new Error(`${usynlig} (${String(e?.message ?? e)})`); throw e; }
   }
   return { b, j, satser: s, plate: pl.plate, advarsler: [...new Set(advarsler)] };
 }
