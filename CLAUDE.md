@@ -133,6 +133,7 @@ Testene leser testfilene med relative stier og må kjøres fra `test/`:
     npx tsx tekstkurver.ts # levende tekst blir kurver fra innebygd font, ellers meldes den
     npx tsx frestest.ts    # fresemotoren: utfreste skilt og plateskilt (ca. 2 min)
     npx tsx skilttest.ts   # skiltinngangen for SignHub: samme pris som skiltkalkulatoren
+    npx tsx kurvetest.ts   # fresebaner med færrest punkter, kappet eller hel plate
 
 Fasit på `mf.pdf` (Martine Finsås, det vanskeligste tilfellet vi har):
 
@@ -856,6 +857,19 @@ bare fresemotoren; skjæremotoren leser strek som før). Streken tas ut av print
 **Printplater og hvite elementer hver for seg:** i plateprint med elementer uten print legges de
 printede ut alene og resten på egne plater, så ingen regmerker havner på et hvitt element. Plateprint med
 hvite elementer innenfor printflaten får ellers FJERN MEG-felt. `test/frestest.ts` vokter dette.
+
+**Fresebaner har færrest mulig punkter** (Eirik 02.12.2026, tilbakemelding fra produksjonen på Innovex
+310562: hjørnene i O-en hadde et punkt for hver par millimeter). `src/kurvetilpass.ts` deler hver ring i
+hjørner (knekk over 30°), rette strekk blir én linje og buer blir kubiske bezierkurver (Schneider) innenfor
+0,1 mm. Kurvene flates dessuten ut med toleranse i ferdig størrelse (`lesDelerFersk` leser på nytt med
+skala når logoen er skalert opp), ellers ble en logo skalert 20 ganger 0,3 mm unøyaktig. Innovex 6200 mm:
+898 punkter ble 156. Gjelder fresefilene (Fres utvendig, Fres innvendig, Fals).
+
+**Kappet plate er standard, hel plate når det trengs** (Eirik 02.12.2026: «de bør kappes i 2 for å være
+mer håndterbare med mindre det gir vesentlig prisøkning»). `levert_bredde/levert_lengde` på komponentvaren
+er den kappede platen, `bredde/lengde` den hele. `planleggValgt` i `src/skilt.ts` legger ut på kappet plate,
+og bruker hel plate når et element ikke får plass, eller når kappet blir mer enn `HEL_PLATE_VED_TILLEGG`
+(5 %) dyrere. Vink: PVC 19 mm hvit 2440 x 1220, sort 3050 x 1220.
 
 ## Ikke endre
 

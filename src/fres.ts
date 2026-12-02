@@ -330,13 +330,19 @@ async function lesDelerFersk(pdf: Uint8Array, breddeMm: number) {
   // Bare naar et klipp faktisk skjaerer noe, leses fila paa den nye maaten; ellers som foer.
   // bare-strek er omriss: fylles langs midten, punsene blir hull (Eirik 01.12.2026, Innovex 310562)
   let mm: Awaited<ReturnType<typeof hentMalt>>, g: any, halvPt = 0;
-  settStrekOmriss(true);
-  try {
-    mm = await hentMalt(pdf, 1);
-    halvPt = omrissHalvStrekPt();
-    const kutter = mm.malt.some((m) => m.klipp && m.flate.length && (() => { const [a0, b0, a1, b1] = bbox(m.flate), [c0, d0, c1, d1] = bbox(m.klipp![m.klipp!.length - 1]); return a0 < c0 - 0.5 || b0 < d0 - 0.5 || a1 > c1 + 0.5 || b1 > d1 + 0.5; })());
-    g = kutter ? lagFraMalt(mm) : await hentGeometriPerFarge(pdf, 1);
-  } finally { settStrekOmriss(false); }
+  // kurvene flates ut med en toleranse i ferdig størrelse: en logo skalert opp 20 ganger fikk
+  // ellers 0,3 mm avvik i fresebanen og knekker der designet har buer (Eirik 02.12.2026)
+  const les = async (skala: number) => {
+    settStrekOmriss(true);
+    try {
+      mm = await hentMalt(pdf, skala);
+      halvPt = omrissHalvStrekPt();
+      const kutter = mm.malt.some((m) => m.klipp && m.flate.length && (() => { const [a0, b0, a1, b1] = bbox(m.flate), [c0, d0, c1, d1] = bbox(m.klipp![m.klipp!.length - 1]); return a0 < c0 - 0.5 || b0 < d0 - 0.5 || a1 > c1 + 0.5 || b1 > d1 + 0.5; })());
+      g = kutter ? lagFraMalt(mm) : await hentGeometriPerFarge(pdf, skala);
+    } finally { settStrekOmriss(false); }
+  };
+  await les(1);
+  { const skala = (breddeMm / (g.bbox[2] - g.bbox[0])) * 72 / 25.4; if (skala > 1.5) await les(skala); }
   const gradient = await harGradient(pdf);
   const strek = await harStrek(pdf);
   const [X0, Y0, X1] = g.bbox;
@@ -347,7 +353,7 @@ async function lesDelerFersk(pdf: Uint8Array, breddeMm: number) {
   const alle = union(...lag.map((l) => l.flate));
   const farget = union(...lag.filter((l) => !l.hvit).map((l) => l.flate));
   const deler: Del[] = [];
-  alle.forEach((poly0, i) => {
+  alle.forEach((poly0) => {
     // glipper ingen fres kan lage er tegnefeil og fylles (som GLIPPE_MM i folie-motoren): hull med snittbredde
     // under 0,1 mm (2 x areal / omkrets). Naerbutikken: 941 slike mellom gradienttrinnene ble frest som hull.
     const poly = [poly0[0], ...poly0.slice(1).filter((r) => { const a2 = Math.abs(arealMp([[r]])), o = omkretsMp([[r]]); return o > 0 && (2 * a2) / o >= 0.1; })];
@@ -367,8 +373,12 @@ async function lesDelerFersk(pdf: Uint8Array, breddeMm: number) {
     fa.sort((x, y) => y.andel - x.andel);
     // print bare der folie ikke holder: gradienter, eller flere farger i samme element (Eirik 27.11.2026)
     const trengerPrint = f > 0.01 * a && (gradient || antFarger > 1);
+    // en flis uten flate etter forenklingen (null areal) er ingen del: den kan ikke freses og ikke legges ut
+    const geo = forenkle(mp, 0.03);
+    if (!geo.length || !(a > 0.01)) return;
+    const id = deler.length;
     deler.push({
-      id: i, navn: `D${i + 1}`, geo: forenkle(mp, 0.03), print: trengerPrint, farge, farget: f > 0.01 * a, flerfarget: antFarger > 1,
+      id, navn: `D${id + 1}`, geo, print: trengerPrint, farge, farget: f > 0.01 * a, flerfarget: antFarger > 1,
       bunn: bunn || farge, farger: fa,
       areal: a, omkrets: omkretsMp(forenkle(mp, 0.03)),   // fresebanen er den forenklede (Naerbutikken: hakkete klipp ga 50 timer)
       objekter: 1, hull: poly.length - 1,
@@ -425,7 +435,10 @@ const B = FRES_GEO.klaring / 2;
 
 /** Konservativ rastrering: hver celle som beroerer flaten er med. */
 function kjerne(hinder: MultiPoly, vinkel: number, res: number): Variant {
-  const h = buffer(roter(hinder, vinkel), res * 0.7072);
+  let h = buffer(roter(hinder, vinkel), res * 0.7072);
+  // bufferen kan bli tom for en flate med null areal (en pigg igjen fra lesingen): da brukes rammen
+  if (!h.length || !isFinite(bbox(h)[0])) { const [a0, b0, a1, b1] = bbox(roter(hinder, vinkel)); const r = res * 0.7072;
+    h = [[[[a0 - r, b0 - r], [a1 + r, b0 - r], [a1 + r, b1 + r], [a0 - r, b1 + r], [a0 - r, b0 - r]]]]; }
   const [x0, y0, x1, y1] = bbox(h);
   const ox = Math.floor(x0 / res) * res, oy = Math.floor(y0 / res) * res;
   const kw = Math.ceil((x1 - ox) / res), kh = Math.ceil((y1 - oy) / res);

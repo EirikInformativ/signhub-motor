@@ -135,10 +135,10 @@ export function skiltSatser(k: SkiltKilder): { satser: FresSatser | null; mangle
 }
 
 /** Platen slik fresemotoren vil ha den (mm, lengste side først). */
-export function skiltPlate(rad: any): { plate: any; innprisM2: number; farge: string; mangler: string[] } {
+export function skiltPlate(rad: any, hel = false): { plate: any; innprisM2: number; farge: string; mangler: string[] } {
   const mangler: string[] = [];
   const lb = tall(rad?.levert_bredde), ll = tall(rad?.levert_lengde);
-  const [a, b] = lb > 0 && ll > 0 ? [lb, ll] : [tall(rad?.bredde), tall(rad?.lengde)];
+  const [a, b] = !hel && lb > 0 && ll > 0 ? [lb, ll] : [tall(rad?.bredde), tall(rad?.lengde)];
   if (!(a > 0 && b > 0)) mangler.push(`platemål på ${rad?.varenr ?? "platen"}`);
   const pass = tall(rad?.fres_pass), v = tall(rad?.fres_mm_per_s), fals = tall(rad?.fres_fals_mm_per_s);
   if (!(pass > 0)) mangler.push(`fres: antall pass på ${rad?.varenr ?? "platen"}`);
@@ -159,9 +159,36 @@ const lik = (a: string, b: string) => {
 
 interface Plan { b: FresBestilling; j: FresJobb; satser: FresSatser; plate: any; advarsler: string[] }
 
-async function planlegg2(x: SkiltBestilling): Promise<Plan | { mangler: string[] }> {
+/** Har platen et kappet mål (levert) som er mindre enn hel plate? */
+function harKappet(rad: any): boolean {
+  const lb = tall(rad?.levert_bredde), ll = tall(rad?.levert_lengde), b = tall(rad?.bredde), l = tall(rad?.lengde);
+  return lb > 0 && ll > 0 && b > 0 && l > 0 && lb * ll < b * l - 1e-6;
+}
+
+/**
+ * Kappet plate er standard (håndterbar); hel plate brukes bare når elementene ikke får plass
+ * på den kappede, eller når kappet blir vesentlig dyrere (Eirik 02.12.2026: «de bør kappes i 2
+ * for å være mer håndterbare med mindre det gir vesentlig prisøkning»).
+ */
+export const HEL_PLATE_VED_TILLEGG = 0.05;
+async function planleggValgt(x: SkiltBestilling): Promise<Plan | { mangler: string[] }> {
+  let p1: Plan | { mangler: string[] } | null = null, feil1: any = null;
+  try { p1 = await planlegg2(x, false); } catch (e) { feil1 = e; }
+  if (!harKappet(x.plate) || (p1 && "mangler" in p1)) { if (feil1) throw feil1; return p1!; }
+  const ikkePlass = feil1 && /får ikke plass/.test(String(feil1?.message ?? feil1));
+  if (feil1 && !ikkePlass) throw feil1;
+  if (p1 && (p1 as Plan).j.plater.length <= 1) return p1;
+  const p2 = await planlegg2(x, true);
+  if ("mangler" in p2) { if (p1) return p1; throw feil1; }
+  if (!p1) return p2;
+  const P1 = p1 as Plan, ant = P1.b.antall ?? 1;
+  const r1 = prisFres(P1.j, P1.plate, { antall: ant, fals: !!x.fals }, P1.satser), r2 = prisFres(p2.j, p2.plate, { antall: ant, fals: !!x.fals }, p2.satser);
+  return r1.utpris > r2.utpris * (1 + HEL_PLATE_VED_TILLEGG) ? p2 : P1;
+}
+
+async function planlegg2(x: SkiltBestilling, hel = false): Promise<Plan | { mangler: string[] }> {
   const { satser, mangler } = skiltSatser(x.kilder);
-  const pl = skiltPlate(x.plate);
+  const pl = skiltPlate(x.plate, hel);
   const alle = [...mangler, ...pl.mangler];
   const antall = Math.max(1, Math.round(Number(x.antall) || 1));
   if (!(x.breddeMm > 0)) alle.push("bredde");
@@ -209,7 +236,7 @@ export async function prisSkilt(x: SkiltBestilling): Promise<SkiltPris> {
   const tom = (mangler: string[], advarsler: string[] = []): SkiltPris => ({ ok: false, mangler, advarsler, utpris: 0, innpris: 0, innprisOverhead: 0, dg: 0,
     utprisPerStk: 0, innprisPerStk: 0, vei: "", plater: 0, linjer: [], arbeid: [] });
   try {
-    const p = await planlegg2(x);
+    const p = await planleggValgt(x);
     if ("mangler" in p) return tom(p.mangler);
     const antall = p.b.antall ?? 1;
     const r = prisFres(p.j, p.plate, { antall, fals: !!x.fals }, p.satser);
@@ -227,7 +254,7 @@ export async function prisSkilt(x: SkiltBestilling): Promise<SkiltPris> {
 
 /** Produksjonsfilene for én skiltlinje (print, fres, produksjonsskisse og korrektur). */
 export async function lagSkiltFiler(x: SkiltBestilling): Promise<{ filer: FresFil[]; pris: SkiltPris }> {
-  const p = await planlegg2(x);
+  const p = await planleggValgt(x);
   if ("mangler" in p) throw new Error(`Mangler i oppsettet: ${p.mangler.join(", ")}`);
   const filer = await byggFresFiler(p.b, p.j);
   return { filer, pris: await prisSkilt(x) };

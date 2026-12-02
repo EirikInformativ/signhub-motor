@@ -9,6 +9,8 @@
  * 2 mm. Hver flate faar da sin egen farge ut over kanten, ogsaa gradientene.
  */
 import * as clipperModul from "clipper-lib";
+import { ringKurveOps } from "./kurvetilpass";
+const KURVE_TOL_MM = 0.1;
 import {
   PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFString, decodePDFRawStream,
 } from "pdf-lib";
@@ -169,10 +171,12 @@ export function utfallende(innhold: string, dMm: number, kPt: number): string | 
 function ocg(doc: PDFDocument, navn: string): PDFRef {
   return doc.context.register(doc.context.obj({ Type: "OCG", Name: PDFString.of(navn) }));
 }
-function ringOps(mp: MultiPoly, kunYtre?: boolean, kunHull?: boolean): string {
+function ringOps(mp: MultiPoly, kunYtre?: boolean, kunHull?: boolean, kurver = false): string {
   let s = "";
   for (const p of mp) p.forEach((r, i) => {
     if ((kunYtre && i > 0) || (kunHull && i === 0)) return;
+    // fresebaner: rette strekk som linjer og buer som bezierkurver, faerrest mulig punkter (Eirik 02.12.2026)
+    if (kurver) { s += ringKurveOps(r as [number, number][], f, KURVE_TOL_MM); return; }
     s += r.map(([x, y], j) => `${f(x)} ${f(y)} ${j ? "l" : "m"}`).join("\n") + "\nh\n";
   });
   return s;
@@ -324,10 +328,10 @@ export async function byggFresefil(j: FresJobb, plateNr: number, platenavn: stri
   const lag: [string, string][] = [];
   if (p.merker.length) lag.push(["Regmarks", `0 0 0 1 k\n${p.merker.map(([x, y]) => sirkelOps(x, y, FRES_GEO.regR)).join("")}f\n`]);
   const strek = `${f(0.5 / PT)} w 1 j 1 0 1 0 K\n`;
-  lag.push(["Fres utvendig", strek + ringOps(alle, true) + "S\n"]);
-  const hull = ringOps(alle, false, true);
+  lag.push(["Fres utvendig", strek + ringOps(alle, true, false, true) + "S\n"]);
+  const hull = ringOps(alle, false, true, true);
   if (hull) lag.push(["Fres innvendig", strek + hull + "S\n"]);
-  if (falsGeo.length) lag.push(["Fals", strek + ringOps(falsGeo, true) + "S\n"]);
+  if (falsGeo.length) lag.push(["Fals", strek + ringOps(falsGeo, true, false, true) + "S\n"]);
   // rett kapp paa tvers, saa resten av platen blir en ren plate
   if (p.kapp || p.kappL) lag.push(["Fres kapp", strek + (p.kapp ? `${f(p.kapp.x)} ${f(p.kapp.y0)} m ${f(p.kapp.x)} ${f(p.kapp.y1)} l S\n` : "") + (p.kappL ? `${f(p.kappL.x0)} ${f(p.kappL.y)} m ${f(p.kappL.x1)} ${f(p.kappL.y)} l S\n` : "")]);
   const refs = lag.map(([n]) => ocg(doc, n));
