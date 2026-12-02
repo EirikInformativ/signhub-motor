@@ -869,7 +869,7 @@ skala når logoen er skalert opp), ellers ble en logo skalert 20 ganger 0,3 mm u
 mer håndterbare med mindre det gir vesentlig prisøkning»). `levert_bredde/levert_lengde` på komponentvaren
 er den kappede platen, `bredde/lengde` den hele. `planleggValgt` i `src/skilt.ts` legger ut på kappet plate,
 og bruker hel plate når et element ikke får plass, eller når kappet blir mer enn `HEL_PLATE_VED_TILLEGG`
-(5 %) dyrere. Vink: PVC 19 mm hvit 2440 x 1220, sort 3050 x 1220.
+(5 %) dyrere. Har platen ikke noe kappet mål, brukes hel plate. PVC 19 mm kommer hele fra Vink (hvit 2440 x 1220, sort 3050 x 1220), så de har ikke levert-mål (Eirik 02.12.2026: «platene er hele da skal motoren bruke hele plater»).
 
 ## Ikke endre
 
