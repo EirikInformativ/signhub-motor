@@ -18,6 +18,11 @@ import { prisSkilt, lagSkiltFiler, skiltFarger } from "../src/skilt.ts";
   sjekk(!!fl && Math.abs(fl.inn - parseFloat(fl.mengde) * 72.78) < 0.5 && Math.abs(fl.ut - fl.inn * 2.5) < 0.5, `komponentvarens pris og 150 % påslag (${fl?.mengde}, inn ${fl?.inn?.toFixed(0)}, ut ${fl?.ut?.toFixed(0)})`);
   const r: any = await lagSkiltFiler({ ...base, farger });
   sjekk(r.filer.some((x: any) => /Fres .*\+ folie 751-070/.test(x.navn)), "fresefila nevner folien");
+  // standardvalget gjelder alle farger som ikke er platens farge og ikke har eget valg
+  const sd: any = await prisSkilt({ ...base, standard: { valg: "folie", folie: { kode: "751-070", prisM2: 72.78 } } });
+  sjekk(sd.ok && sd.linjer.some((l: any) => /Folie over platen 751-070/.test(l.navn)), "standard folie gir folie på ikonet");
+  const sb: any = await prisSkilt({ ...base, print: false, standard: { valg: "print" } });
+  sjekk(sb.ok && sb.linjer.some((l: any) => /^Print 3165/.test(l.navn)), "standard print går foran print-bryteren");
   const uk: any = await prisSkilt({ ...base, farger: { "#FFFFFF": { valg: "folie" } } });
   sjekk(uk.ok && uk.advarsler.some((m: string) => /mangler fargekode/.test(m)), "folie uten fargekode meldes");
   console.log(feil ? `${feil} feil` : "alt ok"); process.exit(feil ? 1 : 0);

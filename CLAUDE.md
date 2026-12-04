@@ -887,7 +887,9 @@ med andel, og `farger` på `SkiltBestilling` gir valget per farge: `print`, `fol
 en farge går valget foran print-bryteren. Folien prises med komponentvarens pris og `paaslagFolie` (150 %),
 og arealet regnes på 1260-rullen som platekapp: feltets lengde x hele rullbredden, med mindre resten av
 bredden er minst `restBrukMm` (500 mm) og går på lager. Folie uten fargekode blir platens farge og meldes.
-`test/foliefarge.ts` vokter dette.
+`standard` gir samme valg for alle farger som ikke er platens farge og ikke har eget valg, så det kan
+velges før fila er lastet opp (Eirik 04.12.2026: «inkonsekvent at print er mulig å velge før»). Går foran
+print-bryteren. `test/foliefarge.ts` vokter dette.
 
 **Kappet plate er standard, hel plate når det trengs** (Eirik 02.12.2026: «de bør kappes i 2 for å være
 mer håndterbare med mindre det gir vesentlig prisøkning»). `levert_bredde/levert_lengde` på komponentvaren
