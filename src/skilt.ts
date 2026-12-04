@@ -10,6 +10,13 @@ import { tomtSkilt } from "./skiltflate.ts";
 import { PDFDocument } from "pdf-lib";
 
 /** Radene fra SignHub-databasen, uendret. */
+/** Leverandørens artikkelnummer i komponentvare_farger (E751C010, E951010) skrives som verkstedets
+ *  fargekode (751-010, 951-010) i filnavn og arbeidsrekkefølge. Annet står som det er. */
+export function produksjonskode(kode: string): string {
+  const m = /^E(\d{3})C?(\d{3})$/i.exec(String(kode).trim());
+  return m ? `${m[1]}-${m[2]}` : String(kode).trim();
+}
+
 export interface SkiltKilder {
   /** pris_config.skilt på 140300 Utfrest skilt (felles for 140100 og 140300) */
   oppsett: Record<string, any> | null | undefined;
@@ -238,9 +245,10 @@ async function planlegg2(x: SkiltBestilling, hel = false): Promise<Plan | { mang
         delValg[id] = fv.valg;
         if (fv.valg === "folie") {
           if (!fv.folie?.kode) { advarsler.push(`Fargen ${d.farge} er satt til folie, men mangler fargekode. Den blir platens farge.`); delValg[id] = "ingen"; continue; }
-          delFolie[id] = fv.folie.kode; folieKoder[fv.folie.kode] = fv.folie.kode;
-          if (fv.folie.prisM2 > 0) foliePris[fv.folie.kode] = fv.folie.prisM2;
-          else advarsler.push(`Folien ${fv.folie.kode} mangler innpris i komponentvarene.`);
+          const kode = produksjonskode(fv.folie.kode);
+          delFolie[id] = kode; folieKoder[kode] = kode;
+          if (fv.folie.prisM2 > 0) foliePris[kode] = fv.folie.prisM2;
+          else advarsler.push(`Folien ${kode} mangler innpris i komponentvarene.`);
         }
         continue;
       }

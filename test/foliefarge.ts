@@ -1,7 +1,7 @@
 // Innfarget folie per farge på utfreste skilt (Eirik 04.12.2026): valget farge for farge, komponentvarens pris,
 // og folien regnet på 1260-rullen som platekapp. Kjøres fra test/: npx tsx foliefarge.ts
 import { readFileSync } from "fs";
-import { prisSkilt, lagSkiltFiler, skiltFarger } from "../src/skilt.ts";
+import { prisSkilt, lagSkiltFiler, skiltFarger, produksjonskode } from "../src/skilt.ts";
 (async () => {
   let feil = 0;
   const sjekk = (ok: boolean, t: string) => { console.log(`${ok ? "ok  " : "FEIL"} ${t}`); if (!ok) feil++; };
@@ -25,5 +25,9 @@ import { prisSkilt, lagSkiltFiler, skiltFarger } from "../src/skilt.ts";
   sjekk(sb.ok && sb.linjer.some((l: any) => /^Print 3165/.test(l.navn)), "standard print går foran print-bryteren");
   const uk: any = await prisSkilt({ ...base, farger: { "#FFFFFF": { valg: "folie" } } });
   sjekk(uk.ok && uk.advarsler.some((m: string) => /mangler fargekode/.test(m)), "folie uten fargekode meldes");
+  // artikkelnummeret fra komponentvare_farger blir verkstedets fargekode
+  sjekk(produksjonskode("E751C070") === "751-070" && produksjonskode("E951010") === "951-010" && produksjonskode("E8505") === "E8505", "E751C070 blir 751-070");
+  const ak: any = await prisSkilt({ ...base, farger: { "#FFFFFF": { valg: "folie", folie: { varenr: "820200", kode: "E751C070", prisM2: 72.78 } } } });
+  sjekk(ak.ok && ak.linjer.some((l: any) => /Folie over platen 751-070/.test(l.navn)), "artikkelnummer gir 751-070 i linja");
   console.log(feil ? `${feil} feil` : "alt ok"); process.exit(feil ? 1 : 0);
 })();

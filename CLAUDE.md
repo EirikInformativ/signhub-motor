@@ -886,7 +886,7 @@ med andel, og `farger` på `SkiltBestilling` gir valget per farge: `print`, `fol
 `prisM2`, standard Oracal 751 820200, og fargekoden, f.eks. 751-070) eller `ingen` (platens farge). Satt for
 en farge går valget foran print-bryteren. Folien prises med komponentvarens pris og `paaslagFolie` (150 %),
 og arealet regnes på 1260-rullen som platekapp: feltets lengde x hele rullbredden, med mindre resten av
-bredden er minst `restBrukMm` (500 mm) og går på lager. Folie uten fargekode blir platens farge og meldes.
+bredden er minst `restBrukMm` (500 mm) og går på lager. Folie uten fargekode blir platens farge og meldes. Fargekoden kan sendes som leverandørens artikkelnummer fra `komponentvare_farger` (E751C070, E951010); `produksjonskode` gjør den om til verkstedets kode (751-070) i filnavn og linjer.
 `standard` gir samme valg for alle farger som ikke er platens farge og ikke har eget valg, så det kan
 velges før fila er lastet opp (Eirik 04.12.2026: «inkonsekvent at print er mulig å velge før»). Går foran
 print-bryteren. `test/foliefarge.ts` vokter dette.
