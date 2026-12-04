@@ -403,8 +403,18 @@ export function grupper(deler: Del[]): Gruppe[] {
   return ut;
 }
 
-/** Regmerker som i fasiten: fire hjoerner, flukt med topp og bunn, pluss retningsmerke nede til hoyre. */
-export function regmerker(gruppe: MultiPoly): { sentre: Pt[]; thru: [number, number, number, number] } {
+/**
+ * Regmerker som i fasiten: fire hjoerner, flukt med topp og bunn, pluss retningsmerke nede til hoyre.
+ * Staaende (Eirik 04.12.2026): fresen tenker vertikalt, med origo nede til hoyre. Platen staar med
+ * lengden opp (staaende(x, y) = (-y, x) fra liggende platekoordinater), og regel og dobbeltmerke regnes
+ * i den staaende rammen, saa de doble merkene staar over hverandre nede til hoyre paa den staaende platen.
+ */
+export function regmerker(gruppe: MultiPoly, staaende = true): { sentre: Pt[]; thru: [number, number, number, number] } {
+  if (staaende) {
+    const r = regmerker(roter(gruppe, 90), false);
+    const [X0, Y0, X1, Y1] = r.thru;
+    return { sentre: r.sentre.map(([X, Y]) => [Y, -X] as Pt), thru: [Y0, -X1, Y1, -X0] };
+  }
   const { regR: R, klaring, thruUtenfor } = FRES_GEO;
   const [ix0, iy0, ix1, iy1] = bbox(gruppe);
   let dx = FRES_GEO.regSide;
@@ -467,11 +477,11 @@ function kjerne(hinder: MultiPoly, vinkel: number, res: number): Variant {
 
 class Rutenett {
   W: number; H: number; WW: number; d: Uint32Array;
-  constructor(public L: number, public Bd: number, public res: number, kantX = FRES_GEO.platekant) {
+  constructor(public L: number, public Bd: number, public res: number, kantX = FRES_GEO.platekant, kantY = FRES_GEO.platekant) {
     this.W = Math.floor(L / res); this.H = Math.floor(Bd / res);
     this.WW = Math.ceil(this.W / 32) + 4;
     this.d = new Uint32Array(this.WW * this.H);
-    const kant = FRES_GEO.platekant - B, kx = kantX - B;
+    const kant = kantY - B, kx = kantX - B;
     for (let j = 0; j < this.H; j++) for (let i = 0; i < this.W; i++) {
       if (i * res < kx || (i + 1) * res > L - kx || j * res < kant || (j + 1) * res > Bd - kant) this.sett(i, j);
     }
@@ -547,7 +557,7 @@ class Rutenett {
   }
 }
 
-let KANT_X = FRES_GEO.platekant;
+let KANT_X = FRES_GEO.platekant, KANT_Y = FRES_GEO.platekant;
 let PRINT_SONE_SPERRES = false;
 /** deler lagt ut totalt over alle forsoek (styrer tiden ved store antall) */
 const UTLEGG_BUDSJETT = 400;
@@ -567,7 +577,7 @@ const utvid = (r: [number, number, number, number], d: number): [number, number,
 function legUt(brikker: Brikke[], rekkef: number[], st: number, plate: FresPlate, platevis = false) {
   const res = FRES_GEO.res;
   const plater: { nett: Rutenett; pl: Plassering[]; maxX: number; soner: FolieSone[]; sperretSoner?: boolean; full: Set<number>; fra: Map<string, [number, number]> }[] = [];
-  const nyPlate = () => { const P = { nett: new Rutenett(plate.lengde, plate.bredde, res, KANT_X), pl: [] as Plassering[], maxX: 0, soner: [] as FolieSone[], sperretSoner: undefined as boolean | undefined, full: new Set<number>(), fra: new Map<string, [number, number]>() }; plater.push(P); return P; };
+  const nyPlate = () => { const P = { nett: new Rutenett(plate.lengde, plate.bredde, res, KANT_X, KANT_Y), pl: [] as Plassering[], maxX: 0, soner: [] as FolieSone[], sperretSoner: undefined as boolean | undefined, full: new Set<number>(), fra: new Map<string, [number, number]>() }; plater.push(P); return P; };
   const prov = (P: (typeof plater)[number], b: Brikke): boolean => {
     if (!b.var) { b.var = KJERNER.get(b.hinder) ?? b.vinkler.map((a) => kjerne(b.hinder, a, res)); KJERNER.set(b.hinder, b.var); }
       // en plate blir bare fullere: fikk en kopi av samme del ikke plass, faar ingen senere kopi det heller
@@ -1109,12 +1119,23 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
     return { ...jp, modus: "plateprint", deler: L.deler, plater: [...jp.plater, ...jh.plater], advarsler: [...new Set([...adv, ...jp.advarsler, ...jh.advarsler])] };
   }
   PRINT_SONE_SPERRES = modus === "plateprint";
-  KANT_X = modus === "plateprint" ? FRES_GEO.platekant + FRES_GEO.regSide + 2 * FRES_GEO.regR + FRES_GEO.thruUtenfor + 2 : FRES_GEO.platekant;
+  // staaende regmerker ligger utenfor printet paa tvers av platen (liggende y), saa marginen er der
+  KANT_X = FRES_GEO.platekant;
+  KANT_Y = modus === "plateprint" ? FRES_GEO.platekant + FRES_GEO.regSide + 2 * FRES_GEO.regR + FRES_GEO.thruUtenfor + 2 : FRES_GEO.platekant;
   const printDeler = modus === "plateprint" ? [] : L.deler.filter((d) => d.print);
   const gruppe = printDeler.length ? union(...printDeler.map((d) => d.geo)) : null;
   let merker: Pt[] = [], thru: [number, number, number, number] | null = null;
+  // printgruppen dreies ikke fritt (Eirik 04.12.2026): dobbeltmerket skal havne nede til hoyre paa den
+  // staaende platen, saa gruppen ligger som tegnet, eller dreid 90 grader naar den bare faar plass slik
+  let gruppeV = 0;
   if (gruppe) {
-    ({ sentre: merker, thru } = regmerker(gruppe));
+    const [g0, h0, g1, h1] = bbox(gruppe), gw = g1 - g0 + 60, gh = h1 - h0 + 60;
+    if (!(gw <= b.plate.lengde && gh <= b.plate.bredde) && gh <= b.plate.lengde && gw <= b.plate.bredde) gruppeV = 90;
+    const r = regmerker(roter(gruppe, gruppeV));
+    const v = -gruppeV, tilbake = (p: Pt): Pt => { const a = v * Math.PI / 180; return [p[0] * Math.cos(a) - p[1] * Math.sin(a), p[0] * Math.sin(a) + p[1] * Math.cos(a)]; };
+    merker = r.sentre.map(tilbake);
+    const hj = [[r.thru[0], r.thru[1]], [r.thru[2], r.thru[1]], [r.thru[2], r.thru[3]], [r.thru[0], r.thru[3]]].map((q) => tilbake(q as Pt));
+    thru = [Math.min(...hj.map((q) => q[0])), Math.min(...hj.map((q) => q[1])), Math.max(...hj.map((q) => q[0])), Math.max(...hj.map((q) => q[1]))];
     const bT = thru[2] - thru[0], hT = thru[3] - thru[1];
     if (Math.min(bT, hT) > FRES_GEO.maksPrint) adv.push(`Printflaten er ${bT.toFixed(0)} x ${hT.toFixed(0)} mm, bredere enn ${FRES_GEO.maksPrint} mm på begge ledd.`);
   }
@@ -1124,7 +1145,7 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
   const delHinder = new Map(L.deler.map((d) => [d.id, (d as any).hinder ??= buffer(d.geo, B)]));
   const vinkler15: number[] = []; for (let a = 0; a < 360; a += 15) vinkler15.push(a);
   for (let c = 0; c < antall; c++) {
-    if (gruppe) brikker.push({ del: -1, kopi: c, geo: gruppe, hinder: gruppeHinder!, vinkler: [0, 90, 180, 270], ar: 1e12, sone: soneAv.size ? "print" : undefined });
+    if (gruppe) brikker.push({ del: -1, kopi: c, geo: gruppe, hinder: gruppeHinder!, vinkler: [gruppeV], ar: 1e12, sone: soneAv.size ? "print" : undefined });
     const blandet = modus === "plateprint" && L.deler.some((d) => !d.print);
     for (const d of L.deler) if (!d.print || modus === "plateprint") {
       brikker.push({ del: d.id, kopi: c, geo: d.geo, hinder: delHinder.get(d.id)!, vinkler: vinkler15, ar: d.areal, sone: blandet && d.print ? "print" : soneAv.get(d.id) });

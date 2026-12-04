@@ -17,7 +17,7 @@ import {
 import { separasjon } from "./skjaereform.ts";
 import { byggKorrektur, byggProduksjonsskisse, feltTekst } from "./fresskisse.ts";
 import { FRES_GEO, plateSignatur, type FresBestilling, type FresJobb } from "./fres.ts";
-import { bbox, buffer, type Pt } from "./fresgeo.ts";
+import { bbox, buffer, diff, roter, type Pt } from "./fresgeo.ts";
 import type { MultiPoly } from "./pdfbaner.ts";
 const ClipperLib: any = (clipperModul as any).default ?? clipperModul;
 
@@ -193,6 +193,14 @@ function settOCProperties(doc: PDFDocument, oc: PDFRef[]) {
     OCGs: oc, D: doc.context.obj({ Order: oc, ON: oc, OFF: [], BaseState: PDFName.of("ON") }),
   }));
 }
+/** Dreier sideinnholdet en hel kvart omgang mot klokka (90, 180, 270) rundt siden, og gir ny sidestoerrelse. */
+export function dreiSide(s: string, W: number, H: number, grader: number): { s: string; W: number; H: number } {
+  const v = ((Math.round(grader / 90) * 90) % 360 + 360) % 360;
+  if (v === 0) return { s, W, H };
+  const m = v === 90 ? `0 1 -1 0 ${f(H)} 0` : v === 180 ? `-1 0 0 -1 ${f(W)} ${f(H)}` : `0 -1 1 0 0 ${f(W)}`;
+  return { s: `q ${m} cm\n${s}Q\n`, W: v === 180 ? W : H, H: v === 180 ? H : W };
+}
+
 export function filnavnDel(s: string) {
   return s.replace(/[æÆ]/g, (c) => (c === "æ" ? "ae" : "Ae")).replace(/[øØ]/g, (c) => (c === "ø" ? "o" : "O"))
     .replace(/[åÅ]/g, (c) => (c === "å" ? "a" : "A")).replace(/[\\/:*?"<>|]/g, "-").trim();
@@ -204,7 +212,7 @@ export function filnavnDel(s: string) {
 
 export interface FresFil { navn: string; data: Uint8Array; beskrivelse: string; }
 
-export async function byggPrintfil(b: FresBestilling, j: FresJobb, plateNr: number, thruGeo?: MultiPoly): Promise<Uint8Array> {
+export async function byggPrintfil(b: FresBestilling, j: FresJobb, plateNr: number, thruGeo?: MultiPoly, staaende = true): Promise<Uint8Array> {
   const p = j.plater[plateNr];
   const plateprint = j.modus === "plateprint";
   const [tx0, ty0, tx1, ty1] = plateprint ? p.thru! : j.thru!;
@@ -232,7 +240,16 @@ export async function byggPrintfil(b: FresBestilling, j: FresJobb, plateNr: numb
   // strek innenfor fresebanen trekkes ut tilsvarende lenger, så utfallende blir 2 mm fra fresebanen
   const halv = (j as any).halvStrekMm ?? 0;
   if (halv > 0) innhold = innhold.replace(/(^|[\s\]\)>])(S|s)(?=[\s\[\(\/<]|$)/g, "$1n");
-  const ut = utfallende(innhold, FRES_GEO.bleed + halv, kPt);
+  // offset (Eirik 04.12.2026): paa hvit plate trengs ikke utfallende, paa sort plate er utfallende true black
+  // (75/67/68/90), ikke forlengede farger (gradienter gir ingen god kant). Andre plater som foer. Gjelder fres;
+  // Summa og hel plate (folien renskjaeres langs platekanten) har utfallende som foer.
+  const fres = j.vei !== "summa" && j.vei !== "helplate";
+  const pf = (b.plateFarge ?? "#FFFFFF").toLowerCase();
+  const rgbv = /^#[0-9a-f]{6}$/.test(pf) ? [1, 3, 5].map((i) => parseInt(pf.slice(i, i + 2), 16)) : null;
+  const hvitPlate = fres && !!rgbv && Math.min(...rgbv) >= 235;
+  const sortPlate = fres && !!rgbv && Math.max(...rgbv) <= 60;
+  const ut = hvitPlate || sortPlate ? null : utfallende(innhold, FRES_GEO.bleed + halv, kPt);
+  const SORT = "0.75 0.67 0.68 0.9 k";
 
   const cm = `${f(kPt * PT)} 0 0 ${f(kPt * PT)} ${f((-j.X0 * kPt - tx0) * PT + h)} ${f((-j.Y0 * kPt - ty0) * PT + h)} cm`;
   const mmCm = `${f(PT)} 0 0 ${f(PT)} ${f(-tx0 * PT + h)} ${f(-ty0 * PT + h)} cm`;
@@ -245,11 +262,14 @@ export async function byggPrintfil(b: FresBestilling, j: FresJobb, plateNr: numb
     for (const q of p.plasseringer.filter((q2) => q2.del >= 0 && j.deler.find((d) => d.id === q2.del)?.print)) {
       const a = (q.vinkel * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a);
       const klipp = ringOps(buffer(q.geo, FRES_GEO.bleed + 0.2));
-      s += `q ${mmCm}\n${klipp}W n\n${f(c)} ${f(sn)} ${f(-sn)} ${f(c)} ${f(q.dx)} ${f(q.dy)} cm\n${logoCm}\n`;
+      s += `q ${mmCm}\n${klipp}W n\n`;
+      if (sortPlate) s += `${SORT}\n${ringOps(diff(buffer(q.geo, FRES_GEO.bleed), q.geo))}f*\n`;
+      s += `${f(c)} ${f(sn)} ${f(-sn)} ${f(c)} ${f(q.dx)} ${f(q.dy)} cm\n${logoCm}\n`;
       if (ut) s += `q\n${ut}\nQ\n`;
       s += `q\n${innhold}\nQ\nQ\n`;
     }
   } else {
+    if (sortPlate && j.gruppe) s += `q ${mmCm}\n${SORT}\n${ringOps(diff(buffer(j.gruppe, FRES_GEO.bleed), j.gruppe))}f*\nQ\n`;
     if (ut) s += `q ${cm}\n${ut}\nQ\n`;
     s += `q ${cm}\n${innhold}\nQ\n`;
   }
@@ -266,6 +286,13 @@ export async function byggPrintfil(b: FresBestilling, j: FresJobb, plateNr: numb
   // plateskilt paa Summa: thru-cut langs skiltets form (kniven gaar gjennom folie og plate)
   s += `/OC /Lthru BDC\nq ${mmCm}\n/CSt CS 1 SCN ${lw(0.25)} w 0 j\n${thruGeo ? ringOps(thruGeo) + "S" : `${f(tx0)} ${f(ty0)} ${f(tx1 - tx0)} ${f(ty1 - ty0)} re S`}\nQ\nEMC\n`;
 
+  // staaende (Eirik 04.12.2026): fresen tenker vertikalt, printet vises slik det ligger paa den staaende platen
+  let PW = W, PH = H;
+  if (staaende) {
+    const g = plateprint ? undefined : p.plasseringer.find((q) => q.del < 0);
+    const r = dreiSide(s, W, H, 90 + (g?.vinkel ?? 0));
+    s = r.s; PW = r.W; PH = r.H;
+  }
   const res = doc.context.obj({});
   for (const [kat, d] of nyeRes) res.set(PDFName.of(kat), d);
   let cs = res.lookup(PDFName.of("ColorSpace")) as PDFDict | undefined;
@@ -279,7 +306,7 @@ export async function byggPrintfil(b: FresBestilling, j: FresJobb, plateNr: numb
   page.set(PDFName.of("Resources"), res);
   const str = doc.context.flateStream(latin1(s));
   page.set(PDFName.of("Contents"), doc.context.register(str));
-  for (const k of ["MediaBox", "CropBox", "TrimBox", "ArtBox", "BleedBox"]) page.set(PDFName.of(k), doc.context.obj([0, 0, W, H]));
+  for (const k of ["MediaBox", "CropBox", "TrimBox", "ArtBox", "BleedBox"]) page.set(PDFName.of(k), doc.context.obj([0, 0, PW, PH]));
   for (const k of ["PieceInfo", "Metadata", "Thumb", "Annots"]) page.delete(PDFName.of(k));
   for (const k of ["PieceInfo", "Metadata", "OCProperties"]) doc.catalog.delete(PDFName.of(k));
   settOCProperties(doc, [ocReg, ocKiss, ocThru, ocPrint]);
@@ -314,26 +341,33 @@ export const FALS_OFFSET_MM = 1;   // Eirik 27.11.2026: falsbanen ligger 1 mm ut
 
 export async function byggFresefil(j: FresJobb, plateNr: number, platenavn: string, fals = false): Promise<Uint8Array> {
   const p = j.plater[plateNr];
-  const alle: MultiPoly = p.plasseringer.flatMap((q) => q.geo);
+  // staaende plate (Eirik 04.12.2026): fresen tenker vertikalt, origo nede til hoyre.
+  // Liggende (x langs platen, y paa tvers) blir staaende (X, Y) = (-y, x): lengden opp, utlegget fra hoyre kant.
+  const st = (mp: MultiPoly) => roter(mp, 90);
+  const sp = ([x, y]: Pt): Pt => [-y, x];
+  const alle: MultiPoly = st(p.plasseringer.flatMap((q) => q.geo));
   // fals: ytterkanten av hver plassering forskjoevet 1 mm utover (hull faar ikke fals)
-  const falsGeo: MultiPoly = fals ? p.plasseringer.flatMap((q) => buffer(q.geo.map((pg) => [pg[0]]), FALS_OFFSET_MM).map((pg) => [pg[0]])) : [];
+  const falsGeo: MultiPoly = fals ? st(p.plasseringer.flatMap((q) => buffer(q.geo.map((pg) => [pg[0]]), FALS_OFFSET_MM).map((pg) => [pg[0]]))) : [];
+  const merker = p.merker.map(sp);
+  const kappLinjer: [Pt, Pt][] = [];
+  if (p.kapp) kappLinjer.push([sp([p.kapp.x, p.kapp.y0]), sp([p.kapp.x, p.kapp.y1])]);
+  if (p.kappL) kappLinjer.push([sp([p.kappL.x0, p.kappL.y]), sp([p.kappL.x1, p.kappL.y])]);
   let [x0, y0, x1, y1] = bbox(falsGeo.length ? [...alle, ...falsGeo] : alle);
-  if (p.kapp) { x1 = Math.max(x1, p.kapp.x); y0 = Math.min(y0, p.kapp.y0); y1 = Math.max(y1, p.kapp.y1); }
-  if (p.kappL) { x0 = Math.min(x0, p.kappL.x0); x1 = Math.max(x1, p.kappL.x1); y1 = Math.max(y1, p.kappL.y); }
-  for (const [x, y] of p.merker) { x0 = Math.min(x0, x - 3); y0 = Math.min(y0, y - 3); x1 = Math.max(x1, x + 3); y1 = Math.max(y1, y + 3); }
+  for (const [a, c] of kappLinjer) for (const [x, y] of [a, c]) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  for (const [x, y] of merker) { x0 = Math.min(x0, x - 3); y0 = Math.min(y0, y - 3); x1 = Math.max(x1, x + 3); y1 = Math.max(y1, y + 3); }
   const h = 0.25 / PT;
   x0 -= h; y0 -= h; x1 += h; y1 += h;
   const doc = await PDFDocument.create();
   const page = doc.addPage([(x1 - x0) * PT, (y1 - y0) * PT]);
   const lag: [string, string][] = [];
-  if (p.merker.length) lag.push(["Regmarks", `0 0 0 1 k\n${p.merker.map(([x, y]) => sirkelOps(x, y, FRES_GEO.regR)).join("")}f\n`]);
+  if (merker.length) lag.push(["Regmarks", `0 0 0 1 k\n${merker.map(([x, y]) => sirkelOps(x, y, FRES_GEO.regR)).join("")}f\n`]);
   const strek = `${f(0.5 / PT)} w 1 j 1 0 1 0 K\n`;
   lag.push(["Fres utvendig", strek + ringOps(alle, true, false, true) + "S\n"]);
   const hull = ringOps(alle, false, true, true);
   if (hull) lag.push(["Fres innvendig", strek + hull + "S\n"]);
   if (falsGeo.length) lag.push(["Fals", strek + ringOps(falsGeo, true, false, true) + "S\n"]);
   // rett kapp paa tvers, saa resten av platen blir en ren plate
-  if (p.kapp || p.kappL) lag.push(["Fres kapp", strek + (p.kapp ? `${f(p.kapp.x)} ${f(p.kapp.y0)} m ${f(p.kapp.x)} ${f(p.kapp.y1)} l S\n` : "") + (p.kappL ? `${f(p.kappL.x0)} ${f(p.kappL.y)} m ${f(p.kappL.x1)} ${f(p.kappL.y)} l S\n` : "")]);
+  if (kappLinjer.length) lag.push(["Fres kapp", strek + kappLinjer.map(([[a, c], [d, e]]) => `${f(a)} ${f(c)} m ${f(d)} ${f(e)} l S\n`).join("")]);
   const refs = lag.map(([n]) => ocg(doc, n));
   let s = "";
   lag.forEach(([, ops], i) => { s += `/OC /L${i} BDC\nq ${f(PT)} 0 0 ${f(PT)} ${f(-x0 * PT)} ${f(-y0 * PT)} cm\n${ops}Q\nEMC\n`; });
@@ -370,7 +404,7 @@ export async function byggFresFiler(b: FresBestilling, j: FresJobb): Promise<Fre
     const prosess = p.felt?.length ? "Print+kiss+thru" : "Print+thru";
     const del = printGr.length > 1 ? ` del ${n + 1} av ${printGr.length}` : "";
     const [tx0, ty0, tx1, ty1] = j.modus === "plateprint" ? p.thru! : j.thru!;
-    const pdata = await byggPrintfil(b, j, i); printSider.set(i, pdata);
+    const pdata = await byggPrintfil(b, j, i); printSider.set(i, await byggPrintfil(b, j, i, undefined, false));
     filer.push({ navn: `${navn} ${prosess} ${folie}${del} ${g.length} stk 100%.pdf`, data: pdata,
       beskrivelse: `Print ${(tx1 - tx0).toFixed(0)} x ${(ty1 - ty0).toFixed(0)} mm` });
   }
@@ -404,7 +438,7 @@ async function byggSkiltFiler(b: FresBestilling, j: FresJobb, navn: string, foli
   const d = j.deler[0], antall = Math.max(1, b.antall ?? 1);
   const summa = j.vei === "summa";
   const thruGeo = summa ? d.geo : buffer(d.geo.map((pg) => [pg[0]]), FRES_GEO.bleed, false);
-  const pdata = await byggPrintfil(b, j, 0, thruGeo);
+  const pdata = await byggPrintfil(b, j, 0, thruGeo, false);
   const [x0, y0, x1, y1] = bbox(d.geo);
   const filer: FresFil[] = [{ navn: `${navn} Print+thru ${folie} ${antall} stk 100%.pdf`, data: pdata,
     beskrivelse: summa ? `Skilt ${(x1 - x0).toFixed(0)} x ${(y1 - y0).toFixed(0)} mm. Folien legges på platen, Summa skjærer gjennom folie og plate langs thru-linjen` :

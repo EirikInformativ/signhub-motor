@@ -319,7 +319,7 @@ async function planleggSkiltIndre(b: FresBestilling): Promise<FresJobb> {
 
 function lagJobb(b: FresBestilling, L: Awaited<ReturnType<typeof lesDeler>>, d: Del, vei: Vei, tekst: string, antall: number): FresJobb {
   d.print = true;
-  const rm = regmerker(d.geo), sentre = rm.sentre;
+  const rm = regmerker(d.geo, false), sentre = rm.sentre;
   const helplate = vei === "helplate";
   // hel plate: Summa skjærer folien langs utfallende (2 mm utenfor platen), så printet trenger ikke mer i høyden.
   // Regmerkene står i endene. 1000 mm høyt skilt = 1004 mm print, som går på 1050-rullen (Eirik 28.11.2026).

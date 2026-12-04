@@ -865,6 +865,20 @@ hjørner (knekk over 30°), rette strekk blir én linje og buer blir kubiske bez
 skala når logoen er skalert opp), ellers ble en logo skalert 20 ganger 0,3 mm unøyaktig. Innovex 6200 mm:
 898 punkter ble 156. Gjelder fresefilene (Fres utvendig, Fres innvendig, Fals).
 
+**Fresen tenker vertikalt** (Eirik 04.12.2026). Platen står med lengden opp og origo nede til høyre,
+som på CNC-maskiner. Utlegget regnes liggende som før, og fresefilene skrives stående: (X, Y) = (-y, x),
+så liggende (0, 0) havner nede til høyre. Regmerkene regnes i den stående rammen (`regmerker(gruppe,
+staaende = true)`): ute på sidene, flukt med topp og bunn, og **dobbeltmerket over hverandre nede til
+høyre**. Printfila dreies likt (`dreiSide`), og produksjonsskissen tegner platene stående (lerret dreid
+90°), med «thru-kanten X mm fra høyre og Y mm fra nedre platekant». Printgruppen dreies ikke fritt lenger:
+0°, eller 90° bare når den ellers ikke får plass. Summa og hel plate står som før (ikke fres).
+FJERN MEG-feltet kan bli flere biter med stående merker; det meldes (Eirik valgte det framfor et utlegg
+som var 10 % dyrere på 310278).
+
+**Offset på printet etter platens farge** (Eirik 04.12.2026). Hvit plate: ingen utfallende. Sort plate:
+utfallende 2 mm i true black 75/67/68/90 rundt hvert element, ikke forlengede farger (gradienter gir
+ingen god kant). Andre plater som før. Gjelder fres, ikke Summa og hel plate.
+
 **Kappet plate er standard, hel plate når det trengs** (Eirik 02.12.2026: «de bør kappes i 2 for å være
 mer håndterbare med mindre det gir vesentlig prisøkning»). `levert_bredde/levert_lengde` på komponentvaren
 er den kappede platen, `bredde/lengde` den hele. `planleggValgt` i `src/skilt.ts` legger ut på kappet plate,

@@ -141,9 +141,10 @@ export async function byggKorrektur(b: FresBestilling, j: FresJobb): Promise<Uin
 
 /** Foliefeltet med maal og plassering, saa det kan skjæres og legges uten å gjette (Eirik 27.11.2026). */
 export function feltTekst(z: { x0: number; y0: number; x1: number; y1: number }, kode: string): string {
-  const w = Math.round(z.x1 - z.x0), h = Math.round(z.y1 - z.y0), x = Math.round(z.x0), y = Math.round(z.y0);
-  const pos = x === 0 && y === 0 ? "i hjørnet nede til venstre" : x === 0 ? `inntil venstre kant, ${y} mm fra nedre kant`
-    : y === 0 ? `inntil nedre kant, ${x} mm fra venstre kant` : `${x} mm fra venstre og ${y} mm fra nedre kant`;
+  // staaende plate (Eirik 04.12.2026): liggende x er hoeyden fra nedre kant, liggende y avstanden fra hoyre kant
+  const w = Math.round(z.y1 - z.y0), h = Math.round(z.x1 - z.x0), x = Math.round(z.y0), y = Math.round(z.x0);
+  const pos = x === 0 && y === 0 ? "i hjørnet nede til høyre" : x === 0 ? `inntil høyre kant, ${y} mm fra nedre kant`
+    : y === 0 ? `inntil nedre kant, ${x} mm fra høyre kant` : `${x} mm fra høyre og ${y} mm fra nedre kant`;
   return `${kode} ${w} x ${h} mm, ${pos}`;
 }
 
@@ -191,7 +192,7 @@ function arbeid(b: FresBestilling, j: FresJobb): string[] {
         const pts = [[t0, u0], [t1, u0], [t1, u1], [t0, u1]].map(([x, y]) => [c * x - s2 * y + q.dx, s2 * x + c * y + q.dy]);
         tx = Math.min(...pts.map((v) => v[0])); ty = Math.min(...pts.map((v) => v[1])); }
     }
-    steg.push(`Lim printet på platen med thru-kanten ${Math.round(tx)} mm fra venstre og ${Math.round(ty)} mm fra nedre platekant.`);
+    steg.push(`Lim printet på den stående platen med thru-kanten ${Math.round(ty)} mm fra høyre og ${Math.round(tx)} mm fra nedre platekant.`);
     if (felt) steg.push("Trekk av det gule feltet i ett stykke.");
     steg.push(pr.length > 1 ? "Fres platene med print, med kamera på regmerkene." : "Fres platen med print, med kamera på regmerkene.");
     if (pr.length < j.plater.length) steg.push("Fres resten av platene (uten print og regmerker).");
@@ -221,7 +222,8 @@ export async function byggProduksjonsskisse(b: FresBestilling, j: FresJobb, file
   // kort: ett navn per filtype, ikke alle delene etter hverandre (Eirik 01.12.2026: «altfor mye tekst»)
   const kort = (navn: string[]) => {
     const baser = [...new Set(navn.map((n) => n.replace(/ del \d+ av \d+/, "").replace(/\.pdf$/, "")))];
-    return baser.map((bn) => { const n = navn.filter((x) => x.replace(/ del \d+ av \d+/, "").replace(/\.pdf$/, "") === bn).length; return n > 1 ? `${bn} (${n} filer)` : bn; }).join(", ");
+    // eksakte filnavn (Eirik 04.12.2026): produksjonen skal finne fila med navnet i skissen
+    void baser; return navn.map((n) => n.replace(/\.pdf$/, "")).join(", ");
   };
   const linjer: [string, string][] = [["Materiale", `${b.plate.navn}, ${F.overflate}`]];
   if (print.length) linjer.push([print.length > 1 ? "Printfiler" : "Printfil", kort(print)]);
@@ -235,29 +237,37 @@ export async function byggProduksjonsskisse(b: FresBestilling, j: FresJobb, file
   const fotSide = await doc.embedPage(malDoc.getPage(0), { left: 21.16, bottom: 841.89 - 828, right: 575.45, top: 841.89 - 778 });
   const fh = ((RM - LM) * 50) / (575.45 - 21.16);
   page.drawPage(fotSide, { x: LM, y: 8, width: RM - LM, height: fh });
-  // tegningen: platene side ved side, samme maalestokk, bunnjustert; hoeyre kolonne til logo og arbeidsrekkefoelge
+  // tegningen: platene staaende side ved side (Eirik 04.12.2026: fresen tenker vertikalt, origo nede til
+  // hoyre), samme maalestokk, bunnjustert; hoeyre kolonne til logo og arbeidsrekkefoelge
   const KOL = 210, top = y + 22, bunn = 595 - 8 - fh - 34;
-  const venstreB = RM - LM - KOL - 20, gap = 18;
+  const venstreB = RM - LM - KOL - 20, gap = 40;
   const PL = b.plate.lengde, PB = b.plate.bredde;
-  const s = Math.min((venstreB - gap * (unike.length - 1)) / (PL * unike.length), (bunn - top) / PB);
+  // Summa og hel plate er ikke fres: der staar platen liggende som foer
+  const staa = j.vei !== "summa" && j.vei !== "helplate";
+  const BW = staa ? PB : PL, BH = staa ? PL : PB;
+  const s = Math.min((venstreB - (staa ? gap : 18) * (unike.length - 1)) / (BW * unike.length), (bunn - top - 14) / BH);
   let x = LM;
   for (const [k, { i, n }] of unike.entries()) {
-    const p = j.plater[i], oy = bunn - PB * s;
-    const Y = (v: number) => oy + (PB - v) * s, X = (v: number) => x + v * s;
-    page.drawRectangle({ x, y: 595 - bunn, width: PL * s, height: PB * s, color: hexRgb(F.plateHex), borderColor: INK, borderWidth: 0.8 });
+    const p = j.plater[i];
+    // platen tegnes liggende paa et eget lerret og legges inn dreid 90 grader mot klokka:
+    // liggende (0, 0) havner nede til hoyre, lengden gaar opp
+    const tmp = await PDFDocument.create();
+    const cw = PL * s, ch = PB * s, cp = tmp.addPage([cw, ch]);
+    const X = (v: number) => v * s, Y = (v: number) => v * s;
+    cp.drawRectangle({ x: 0, y: 0, width: cw, height: ch, color: hexRgb(F.plateHex), borderColor: INK, borderWidth: 0.8 });
     for (const z of p.soner ?? []) {
       const zh = /^#/.test(z.farge) ? z.farge : F.kodeHex.get(z.farge);
-      page.drawRectangle({ x: X(z.x0), y: 595 - Y(z.y0), width: (z.x1 - z.x0) * s, height: (z.y1 - z.y0) * s, color: zh ? hexRgb(zh) : rgb(0.85, 0.85, 0.85), opacity: 0.35, borderColor: INK, borderWidth: 0.6, borderDashArray: [3, 2] });
+      cp.drawRectangle({ x: X(z.x0), y: Y(z.y0), width: (z.x1 - z.x0) * s, height: (z.y1 - z.y0) * s, color: zh ? hexRgb(zh) : rgb(0.85, 0.85, 0.85), opacity: 0.35, borderColor: INK, borderWidth: 0.6, borderDashArray: [3, 2] });
     }
     const ps = printSider.get(i);
     if (ps) {
       try {
-        const pd = await PDFDocument.load(ps); const [ep] = await doc.embedPdf(pd, [0]);
-        if (p.thru) page.drawPage(ep, { x: X(p.thru[0]), y: 595 - Y(p.thru[1]), width: (p.thru[2] - p.thru[0]) * s, height: (p.thru[3] - p.thru[1]) * s });
+        const pd = await PDFDocument.load(ps); const [ep] = await tmp.embedPdf(pd, [0]);
+        if (p.thru) cp.drawPage(ep, { x: X(p.thru[0]), y: Y(p.thru[1]), width: (p.thru[2] - p.thru[0]) * s, height: (p.thru[3] - p.thru[1]) * s });
         else if (j.thru) for (const q of p.plasseringer.filter((q2) => q2.del < 0)) {
           const a = (q.vinkel * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a), [t0, u0, t1, u1] = j.thru;
           const px = c * t0 - sn * u0 + q.dx, py = sn * t0 + c * u0 + q.dy;
-          page.drawPage(ep, { x: X(px), y: 595 - Y(py), width: (t1 - t0) * s, height: (u1 - u0) * s, rotate: degrees(q.vinkel) });
+          cp.drawPage(ep, { x: X(px), y: Y(py), width: (t1 - t0) * s, height: (u1 - u0) * s, rotate: degrees(q.vinkel) });
         }
       } catch { /* printet vises ikke, fresebanene står */ }
     }
@@ -265,17 +275,29 @@ export async function byggProduksjonsskisse(b: FresBestilling, j: FresJobb, file
       if (q.del < 0) continue;
       const v = F.valg(q.del), d = j.deler.find((x2) => x2.id === q.del)!;
       const fyll = v === "print" ? undefined : v === "folie" ? hexRgb(d.bunn ?? d.farge) : hexRgb(F.plateHex);
-      page.drawSvgPath(sti(q.geo, x, oy, s, PB), { x: 0, y: 595, color: fyll, borderColor: FRES, borderWidth: 0.6 });
+      cp.drawSvgPath(sti(q.geo, 0, 0, s, PB), { x: 0, y: ch, color: fyll, borderColor: FRES, borderWidth: 0.6 });
     }
-    for (const [mx, my] of p.merker) page.drawCircle({ x: X(mx), y: 595 - Y(my), size: Math.max(1, 3 * s), color: INK });
-    if (p.kapp) Lj(t, [X(p.kapp.x), Y(p.kapp.y0)], [X(p.kapp.x), Y(p.kapp.y1)], 0.8, RED, [4, 3]);
-    if (p.kappL) Lj(t, [X(p.kappL.x0), Y(p.kappL.y)], [X(p.kappL.x1), Y(p.kappL.y)], 0.8, RED, [4, 3]);
-    maalH(t, x, X(p.brukt[0]), oy - 8, komma(p.brukt[0]), 8);
-    maalV(t, Y(p.brukt[1]), Y(0), X(PL) + 6, komma(p.brukt[1]), 8);
+    for (const [mx, my] of p.merker) cp.drawCircle({ x: X(mx), y: Y(my), size: Math.max(1, 3 * s), color: INK });
+    const kappL = (a: [number, number], c: [number, number]) => cp.drawLine({ start: { x: a[0], y: a[1] }, end: { x: c[0], y: c[1] }, thickness: 0.8, color: RED, dashArray: [4, 3] });
+    if (p.kapp) kappL([X(p.kapp.x), Y(p.kapp.y0)], [X(p.kapp.x), Y(p.kapp.y1)]);
+    if (p.kappL) kappL([X(p.kappL.x0), Y(p.kappL.y)], [X(p.kappL.x1), Y(p.kappL.y)]);
+    const [lerret] = await doc.embedPdf(await tmp.save(), [0]);
+    const yb = 595 - bunn;
+    if (staa) {
+      const xr = x + PB * s;
+      page.drawPage(lerret, { x: xr, y: yb, width: cw, height: ch, rotate: degrees(90) });
+      // maal: utlegget maalt fra origo nede til hoyre
+      maalV(t, bunn - p.brukt[0] * s, bunn, xr + 6, komma(p.brukt[0]), 8);
+      maalH(t, xr - p.brukt[1] * s, xr, bunn - PL * s - 8, komma(p.brukt[1]), 8);
+    } else {
+      page.drawPage(lerret, { x, y: yb, width: cw, height: ch });
+      maalH(t, x, x + p.brukt[0] * s, bunn - PB * s - 8, komma(p.brukt[0]), 8);
+      maalV(t, bunn - p.brukt[1] * s, bunn, x + PL * s + 6, komma(p.brukt[1]), 8);
+    }
     T(t, x, bunn + 13, `Plate ${k + 1}${n > 1 ? `, ${n} stk` : ""}`, "bold", 9.5);
-    x += PL * s + gap;
+    x += BW * s + (staa ? gap : 18);
   }
-  T(t, LM, bunn + 27, `Grønt: ${j.vei === "summa" ? "knivlinje" : j.vei === "helplate" ? "platekant" : "fresebane"}${j.plater.some((p) => p.kapp || p.kappL) ? ", rødt stiplet: kapp" : ""}. Platen ${PL} x ${PB} mm, målene er utlegget på platen.`, "reg", 8, GREY);
+  T(t, LM, bunn + 27, `Grønt: ${j.vei === "summa" ? "knivlinje" : j.vei === "helplate" ? "platekant" : "fresebane"}${j.plater.some((p) => p.kapp || p.kappL) ? ", rødt stiplet: kapp" : ""}. ${staa ? `Platen står, ${PB} x ${PL} mm, origo nede til høyre` : `Platen ${PL} x ${PB} mm`}. Målene er utlegget på platen.`, "reg", 8, GREY);
   // hoeyre kolonne
   const kx = RM - KOL;
   T(t, kx, top + 4, "Ferdig logo", "bold", 11);
