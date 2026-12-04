@@ -1,0 +1,24 @@
+// Innfarget folie per farge på utfreste skilt (Eirik 04.12.2026): valget farge for farge, komponentvarens pris,
+// og folien regnet på 1260-rullen som platekapp. Kjøres fra test/: npx tsx foliefarge.ts
+import { readFileSync } from "fs";
+import { prisSkilt, lagSkiltFiler, skiltFarger } from "../src/skilt.ts";
+(async () => {
+  let feil = 0;
+  const sjekk = (ok: boolean, t: string) => { console.log(`${ok ? "ok  " : "FEIL"} ${t}`); if (!ok) feil++; };
+  const kilder = JSON.parse(readFileSync("skiltkilder.json", "utf8"));
+  const pdf = new Uint8Array(readFileSync("310562.pdf"));
+  const f = await skiltFarger(pdf);
+  sjekk(f.length === 2 && f.some((x) => x.hex === "#FFFFFF"), `farger ${f.map((x) => x.hex).join(", ")}`);
+  const pl = { varenr: "850500", navn_velger: "PVC Hvit 19 mm", bredde: 2.44, lengde: 1.22, pris_per_m2: 625.92, fres_pass: 3, fres_mm_per_s: 60, fres_fals_mm_per_s: 80 };
+  const base: any = { type: "utfrest", pdf, breddeMm: 2000, laast: true, antall: 1, plate: pl, print: true, kilder, ordrenr: "999999" };
+  const farger = { "#FFFFFF": { valg: "folie", folie: { varenr: "820200", kode: "751-070", prisM2: 72.78 } } };
+  const a: any = await prisSkilt(base), b: any = await prisSkilt({ ...base, farger });
+  const fl = b.linjer.find((l: any) => /Folie over platen 751-070/.test(l.navn));
+  sjekk(a.ok && b.ok && !!fl, "folielinje 751-070 i prisen");
+  sjekk(!!fl && Math.abs(fl.inn - parseFloat(fl.mengde) * 72.78) < 0.5 && Math.abs(fl.ut - fl.inn * 2.5) < 0.5, `komponentvarens pris og 150 % påslag (${fl?.mengde}, inn ${fl?.inn?.toFixed(0)}, ut ${fl?.ut?.toFixed(0)})`);
+  const r: any = await lagSkiltFiler({ ...base, farger });
+  sjekk(r.filer.some((x: any) => /Fres .*\+ folie 751-070/.test(x.navn)), "fresefila nevner folien");
+  const uk: any = await prisSkilt({ ...base, farger: { "#FFFFFF": { valg: "folie" } } });
+  sjekk(uk.ok && uk.advarsler.some((m: string) => /mangler fargekode/.test(m)), "folie uten fargekode meldes");
+  console.log(feil ? `${feil} feil` : "alt ok"); process.exit(feil ? 1 : 0);
+})();

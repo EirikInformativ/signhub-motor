@@ -71,6 +71,8 @@ export interface FresBestilling {
   delValg?: Record<number, "print" | "folie" | "ingen">;
   /** foliekode per element ved innfarget folie (fargen som ligger over platen) */
   delFolie?: Record<number, string>;
+  /** innpris per m² for hver foliekode (komponentvaren), til prisen (Eirik 04.12.2026) */
+  foliePris?: Record<string, number>;
   /** element med flere farger og innfarget folie: foliekode per farge (hex) som skjæres lagvis oppå,
    *  med utskåret folie-motoren (Eirik 27.11.2026, Byggoppdrag) */
   delLagFolie?: Record<number, Record<string, string>>;
@@ -1293,6 +1295,15 @@ export function fresTall(j: FresJobb, antall: number): any {
   const folie: Record<string, number> = {};
   for (const p of j.plater) for (const z of p.soner ?? []) folie[z.farge] = (folie[z.farge] ?? 0) + (z.x1 - z.x0) * (z.y1 - z.y0) / 1e6;
   const folieAreal = Object.values(folie).reduce((a2, c2) => a2 + c2, 0) * 1e6;
+  // folien kjoepes paa rull (Eirik 04.12.2026: «rullbredde er 1260 mm, samme prinsipp som på platekapp»): feltets
+  // lengde x hele rullbredden, med mindre resten av bredden er minst restBrukMm og gaar paa lager
+  const RULL = 1260;
+  const folieRull: Record<string, number> = {};
+  for (const p of j.plater) for (const z of p.soner ?? []) {
+    const a = z.x1 - z.x0, c = z.y1 - z.y0, w = Math.min(a, c) <= RULL ? Math.min(a, c) : Math.max(a, c), l = w === Math.min(a, c) ? Math.max(a, c) : Math.min(a, c);
+    const bredde = RULL - w >= FRES_GEO.restBrukMm ? w : Math.max(w, RULL);
+    folieRull[z.farge] = (folieRull[z.farge] ?? 0) + l * bredde / 1e6;
+  }
   const feltAreal = j.plater.reduce((s, p) => s + (p.felt ? arealMp(p.felt) : 0), 0);
   return {
     omkretsM: omkrets / 1000, utvendigM: utv / 1000, innvendigM: (omkrets - utv) / 1000,
@@ -1300,7 +1311,7 @@ export function fresTall(j: FresJobb, antall: number): any {
     baner, utvBaner,
     kappM: j.plater.reduce((s2, p) => s2 + (p.kapp ? (p.kapp.y1 - p.kapp.y0) / 1000 : 0) + (p.kappL ? (p.kappL.x1 - p.kappL.x0) / 1000 : 0), 0),
     kappBaner: j.plater.reduce((a, p) => a + (p.kapp ? 1 : 0) + (p.kappL ? 1 : 0), 0),
-    printM2: printAreal / 1e6, printRuter, folieM2: folieAreal / 1e6, folieM2PerFarge: folie, feltM2: feltAreal / 1e6,
+    printM2: printAreal / 1e6, printRuter, folieM2: folieAreal / 1e6, folieM2PerFarge: folie, folieRullM2PerFarge: folieRull, feltM2: feltAreal / 1e6,
     plater: j.plater.map((p) => ({ lengde: p.brukt[0], hoyde: p.brukt[1], elementer: p.plasseringer.length })),
   };
 }

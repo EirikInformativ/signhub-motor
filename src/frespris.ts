@@ -152,7 +152,7 @@ export interface FresPris {
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
 type PlateP = { pass: number; mmPerS: number; bredde: number; falsMmPerS?: number };
-type Valg = { antall: number; fals: boolean; folieKoder?: Record<string, string> };
+type Valg = { antall: number; fals: boolean; folieKoder?: Record<string, string>; foliePris?: Record<string, number> };
 /** utenPrint: printen regnes samlet for alle delene av et delt skilt. utenFelles: oppstart og avslutning bare én gang per jobb. */
 type Opt = { utenPrint?: boolean; utenFelles?: boolean; utenDg?: boolean };
 
@@ -198,10 +198,13 @@ function prisFresRaa(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser, opt: Opt
     else if (rest > 0.0005) linjer.push({ navn: `Plate${tag}, resten av bredden`, detalj: `${L} x ${p.bredde - Hb} mm`, mengde: `${rest.toFixed(3)} m²`, inn: rest * s.plateInnprisM2, ut: rest * s.plateInnprisM2 * (1 + s.paaslagRest), type: "material" });
   });
   if (t.printM2 > 0 && !opt.utenPrint) linjer.push(...printLinjer(t, s));
-  for (const [farge, m2] of Object.entries(t.folieM2PerFarge ?? {}) as [string, number][]) {
-    if (m2 <= 0) continue;
+  for (const [farge, m2f] of Object.entries(t.folieM2PerFarge ?? {}) as [string, number][]) {
+    if (m2f <= 0) continue;
     const kode = valg.folieKoder?.[farge] ?? farge;
-    linjer.push({ navn: `Folie over platen ${kode}`, detalj: s.folieInnprisM2 > 0 ? `${s.folieInnprisM2} kr/m² innpris, sone langs platen` : "MANGLER innpris for folien", mengde: `${(m2 as number).toFixed(3)} m²`, inn: (m2 as number) * s.folieInnprisM2, ut: (m2 as number) * s.folieInnprisM2 * (1 + s.paaslagFolie), type: "material" });
+    // innfarget folie (Eirik 04.12.2026): komponentvarens pris, og rullbredden som på platekapp
+    const pk = valg.foliePris?.[farge] ?? valg.foliePris?.[kode];
+    const pris = pk ?? s.folieInnprisM2, m2 = pk != null ? (t.folieRullM2PerFarge?.[farge] ?? m2f) : m2f;
+    linjer.push({ navn: `Folie over platen ${kode}`, detalj: pris > 0 ? `${pris} kr/m² innpris${pk != null ? ", feltets lengde på 1260-rullen (rest under 500 mm tas med)" : ", sone langs platen"}` : "MANGLER innpris for folien", mengde: `${m2.toFixed(3)} m²`, inn: m2 * pris, ut: m2 * pris * (1 + s.paaslagFolie), type: "material" });
   }
   if (j.vei === "summa" || j.vei === "helplate") return prisSkilt(j, t, linjer, s, opt);
   return prisFresMaskin(j, p, valg, s, opt, t, linjer);

@@ -134,6 +134,7 @@ Testene leser testfilene med relative stier og må kjøres fra `test/`:
     npx tsx frestest.ts    # fresemotoren: utfreste skilt og plateskilt (ca. 2 min)
     npx tsx skilttest.ts   # skiltinngangen for SignHub: samme pris som skiltkalkulatoren
     npx tsx kurvetest.ts   # fresebaner med færrest punkter, kappet eller hel plate
+    npx tsx foliefarge.ts  # innfarget folie per farge på utfreste skilt: pris og filer
 
 Fasit på `mf.pdf` (Martine Finsås, det vanskeligste tilfellet vi har):
 
@@ -879,6 +880,14 @@ som var 10 % dyrere på 310278).
 **Offset på printet etter platens farge** (Eirik 04.12.2026). Hvit plate: ingen utfallende. Sort plate:
 utfallende 2 mm i true black 75/67/68/90 rundt hvert element, ikke forlengede farger (gradienter gir
 ingen god kant). Andre plater som før. Gjelder fres, ikke Summa og hel plate.
+
+**Innfarget folie per farge på utfreste skilt** (Eirik 04.12.2026). `skiltFarger(pdf)` gir fargene i logoen
+med andel, og `farger` på `SkiltBestilling` gir valget per farge: `print`, `folie` (komponentvaren med
+`prisM2`, standard Oracal 751 820200, og fargekoden, f.eks. 751-070) eller `ingen` (platens farge). Satt for
+en farge går valget foran print-bryteren. Folien prises med komponentvarens pris og `paaslagFolie` (150 %),
+og arealet regnes på 1260-rullen som platekapp: feltets lengde x hele rullbredden, med mindre resten av
+bredden er minst `restBrukMm` (500 mm) og går på lager. Folie uten fargekode blir platens farge og meldes.
+`test/foliefarge.ts` vokter dette.
 
 **Kappet plate er standard, hel plate når det trengs** (Eirik 02.12.2026: «de bør kappes i 2 for å være
 mer håndterbare med mindre det gir vesentlig prisøkning»). `levert_bredde/levert_lengde` på komponentvaren

@@ -43,6 +43,10 @@ export interface SkiltBestilling {
   plate: any;
   /** utfrest: print på elementene (ellers platens farge) */
   print?: boolean;
+  /** utfrest, farge for farge (Eirik 04.12.2026): print, innfarget folie eller platens farge. Nøkkel er fargens hex
+   *  fra skiltFarger(). Satt for en farge, går valget foran print-bryteren. Folie: komponentvaren (varenr og
+   *  pris_per_m2, standard Oracal 751) og fargekoden som står i filnavnet og arbeidsrekkefølgen (751-010). */
+  farger?: Record<string, { valg: "print" | "folie" | "ingen"; folie?: { varenr?: string; kode: string; prisM2: number } }>;
   hull?: { antall: number; type: "skrue" | "avstand" };
   radius?: number;
   bukk?: { antall: 1 | 2; akse: "topp-bunn" | "venstre-hoyre"; mm: number };
@@ -183,7 +187,7 @@ async function planleggValgt(x: SkiltBestilling): Promise<Plan | { mangler: stri
   if ("mangler" in p2) { if (p1) return p1; throw feil1; }
   if (!p1) return p2;
   const P1 = p1 as Plan, ant = P1.b.antall ?? 1;
-  const r1 = prisFres(P1.j, P1.plate, { antall: ant, fals: !!x.fals }, P1.satser), r2 = prisFres(p2.j, p2.plate, { antall: ant, fals: !!x.fals }, p2.satser);
+  const r1 = prisFres(P1.j, P1.plate, { antall: ant, fals: !!x.fals, foliePris: (P1.b as any).foliePris }, P1.satser), r2 = prisFres(p2.j, p2.plate, { antall: ant, fals: !!x.fals, foliePris: (p2.b as any).foliePris }, p2.satser);
   return r1.utpris > r2.utpris * (1 + HEL_PLATE_VED_TILLEGG) ? p2 : P1;
 }
 
@@ -220,13 +224,26 @@ async function planlegg2(x: SkiltBestilling, hel = false): Promise<Plan | { mang
       const fy = (hy / x.breddeMm) / (L.hoyde / 1000);
       if (Math.abs(fy - 1) > 1e-3) { pdf = await strekk(pdf, fy); L = await lesDeler(pdf.slice(0), 1000); }
     }
-    const delValg: Record<number, "print" | "ingen"> = {};
+    const delValg: Record<number, "print" | "folie" | "ingen"> = {};
+    const delFolie: Record<number, string> = {};
+    const folieKoder: Record<string, string> = {}, foliePris: Record<string, number> = {};
     for (const g of L.grupper) for (const id of g.deler) {
       const d = L.deler[id]; const somPlate = !d.flerfarget && lik(d.farge, pl.farge);
+      const fv = x.farger ? Object.entries(x.farger).find(([h]) => h.toLowerCase() === String(d.farge).toLowerCase())?.[1] : undefined;
+      if (fv) {
+        delValg[id] = fv.valg;
+        if (fv.valg === "folie") {
+          if (!fv.folie?.kode) { advarsler.push(`Fargen ${d.farge} er satt til folie, men mangler fargekode. Den blir platens farge.`); delValg[id] = "ingen"; continue; }
+          delFolie[id] = fv.folie.kode; folieKoder[fv.folie.kode] = fv.folie.kode;
+          if (fv.folie.prisM2 > 0) foliePris[fv.folie.kode] = fv.folie.prisM2;
+          else advarsler.push(`Folien ${fv.folie.kode} mangler innpris i komponentvarene.`);
+        }
+        continue;
+      }
       delValg[id] = somPlate ? "ingen" : x.print ? "print" : "ingen";
       if (!somPlate && !x.print) advarsler.push("Logoen har farger som ikke er platens farge, og print er av. De delene blir platens farge.");
     }
-    b = { ...felles, pdf, delValg };
+    b = { ...felles, pdf, delValg, ...(Object.keys(delFolie).length ? { delFolie, folieKoder, foliePris } : {}) };
     // Fyller det som synes bare en liten del av tegneflaten, er resten baner uten fyll og strek
     // (Innovex 310562, 02.12.2026: INNOVEX lå bare som usynlige baner, bare ikonet kom med og ble 6200 mm bredt)
     let usynlig = "";
@@ -251,7 +268,7 @@ export async function prisSkilt(x: SkiltBestilling): Promise<SkiltPris> {
     const p = await planleggValgt(x);
     if ("mangler" in p) return tom(p.mangler);
     const antall = p.b.antall ?? 1;
-    const r = prisFres(p.j, p.plate, { antall, fals: !!x.fals }, p.satser);
+    const r = prisFres(p.j, p.plate, { antall, fals: !!x.fals, folieKoder: (p.b as any).folieKoder, foliePris: (p.b as any).foliePris }, p.satser);
     return { ok: true, mangler: [], advarsler: [...p.advarsler, ...((p.j as any).advarsler ?? [])],
       utpris: r.utpris, innpris: r.innpris, innprisOverhead: r.innprisOverhead, dg: r.dg,
       utprisPerStk: r.utpris / antall, innprisPerStk: r.innpris / antall,
@@ -288,4 +305,14 @@ export function skiltOppsettStandard(): Record<string, any> {
 export async function skiltForhold(pdf: Uint8Array): Promise<number> {
   const L: any = await lesDeler(pdf.slice(0), 1000);
   return L.hoyde > 0 ? L.hoyde / 1000 : 0;
+}
+
+/** Fargene i logoen slik fresemotoren leser dem, med andel av flaten (Eirik 04.12.2026: valget per farge på
+ *  skiltlinja, print, innfarget folie eller platens farge). Platens egen farge kommer også med. */
+export async function skiltFarger(pdf: Uint8Array): Promise<{ hex: string; andel: number; flerfarget: boolean }[]> {
+  const L: any = await lesDeler(pdf.slice(0), 1000);
+  const sum = new Map<string, { a: number; fl: boolean }>();
+  for (const d of L.deler) { const k = String(d.farge).toUpperCase(); const v = sum.get(k) ?? { a: 0, fl: false }; v.a += d.areal; v.fl ||= !!d.flerfarget; sum.set(k, v); }
+  const tot = [...sum.values()].reduce((a, v) => a + v.a, 0) || 1;
+  return [...sum.entries()].map(([hex, v]) => ({ hex, andel: v.a / tot, flerfarget: v.fl })).sort((a, b) => b.andel - a.andel);
 }
