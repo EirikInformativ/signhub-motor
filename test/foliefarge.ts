@@ -29,5 +29,14 @@ import { prisSkilt, lagSkiltFiler, skiltFarger, produksjonskode } from "../src/s
   sjekk(produksjonskode("E751C070") === "751-070" && produksjonskode("E951010") === "951-010" && produksjonskode("E8505") === "E8505", "E751C070 blir 751-070");
   const ak: any = await prisSkilt({ ...base, farger: { "#FFFFFF": { valg: "folie", folie: { varenr: "820200", kode: "E751C070", prisM2: 72.78 } } } });
   sjekk(ak.ok && ak.linjer.some((l: any) => /Folie over platen 751-070/.test(l.navn)), "artikkelnummer gir 751-070 i linja");
+  // samme folie paa samme plate (Eirik 04.12.2026, 400422: roedt laa paa alle tre platene)
+  {
+    const bp = new Uint8Array(readFileSync("byggoppdrag.pdf"));
+    const Fo = (k: string) => ({ valg: "folie", folie: { varenr: "820200", kode: k, prisM2: 72.78 } });
+    const fb = { "#D1D0CE": Fo("751-010G"), "#2A5135": Fo("751-068G"), "#101820": Fo("751-070G"), "#E1261C": Fo("751-027G") };
+    const rb: any = await lagSkiltFiler({ ...base, pdf: bp, breddeMm: 6200, print: false, farger: fb, ordrenr: "400422" });
+    const fres = rb.filer.filter((x: any) => / Fres /.test(x.navn));
+    sjekk(fres.filter((x: any) => /751-027G/.test(x.navn)).length === 1, `rødt på én plate (${fres.map((x: any) => x.navn.replace(/^.*folie /, "")).join(" | ")})`);
+  }
   console.log(feil ? `${feil} feil` : "alt ok"); process.exit(feil ? 1 : 0);
 })();

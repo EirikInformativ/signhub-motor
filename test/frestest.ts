@@ -94,7 +94,7 @@ for (const p of ji.plater) for (const q of p.plasseringer) {
   sjekk(x0 >= z.x0 && x1 <= z.x1, `${ji.deler[q.del].farge} ligger i sin sone`);
 }
 const fi = await byggFresFiler({ pdf: inf, breddeMm: 1000, plate: hvitPl, ordrenr: "999999", plateFarge: "#FFFFFF", folieKoder: { "#000000": "751-070" } }, ji);
-sjekk(fi.filter((x) => / Fres /.test(x.navn)).length === 1 && /\+ folie 751-070 og #/.test(fi[0].navn), `fresefil med begge foliene i navnet (${fi[0].navn})`);
+sjekk(fi.filter((x) => / Fres /.test(x.navn)).length === 1 && /\+ folie (751-070 og #|#\S+ og 751-070)/.test(fi[0].navn), `fresefil med begge foliene i navnet (${fi[0].navn})`);
 // valgt i skjemaet: print paa flate farger, og folie paa gradientlogoen
 const jp = await planleggFres({ pdf: inf, breddeMm: 1000, plate: hvitPl, ordrenr: "999999", plateFarge: "#FFFFFF", overflate: "print" });
 sjekk(jp.modus === "gruppe" && jp.deler.every((x) => x.print), `print valgt gir print også på flate farger (${jp.modus})`);

@@ -1164,13 +1164,22 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
     const rang = (i: number) => { const z = brikker[i].sone; return z === "print" ? -1 : z ? folieFarger!.indexOf(z) : 1e9; };
     for (const r of rekker) r.sort((a, c) => rang(a) - rang(c));
   }
-  let best: { s: [number, number]; pl: ReturnType<typeof legUt> } | null = null;
+  let best: { s: [number, number, number]; pl: ReturnType<typeof legUt> } | null = null;
   // antall forsoek foelger jobbstoerrelsen: ca. 400 deler utlagt totalt, minst begge strategier paa stoerst-foerst
   // platevis (fyll én plate ferdig, stoerst foerst) proeves alltid; den er best naar det er mange like kopier
   // kopi for kopi, stoerst foerst innen hver kopi: platene faar en blanding av store og smaa deler
   const perKopi = [...idx].sort((a, c) => brikker[a].kopi - brikker[c].kopi || brikker[c].ar - brikker[a].ar);
   if (soneAv.size || (modus === "plateprint" && L.deler.some((d) => !d.print))) { const rang = (i: number) => { const z = brikker[i].sone; return z === "print" ? -1 : z ? folieFarger!.indexOf(z) : 1e9; }; perKopi.sort((a, c) => rang(a) - rang(c)); }
-  const forsokPar: [number[], number, boolean][] = [[perKopi, 0, true], [perKopi, 1, true], [rekker[0], 0, true], [rekker[0], 1, true], ...rekker.flatMap((r) => [0, 1].map((st) => [r, st, false] as [number[], number, boolean]))];
+  // samme folie paa samme plate (Eirik 04.12.2026, 400422: roedt paa alle tre platene): proev ogsaa fargene i
+  // motsatt rekkefoelge, minst flate foerst, saa de smaa fargene samles paa én plate foer de store fyller platene
+  const omvendt: number[][] = [];
+  if (folieFarger && folieFarger.length > 1) {
+    const rangO = (i: number) => { const z = brikker[i].sone; return z === "print" ? -1 : z ? -folieFarger!.indexOf(z) : 1e9; };
+    for (const r of [perKopi, rekker[0]]) omvendt.push([...r].sort((a, c) => rangO(a) - rangO(c)));
+  }
+  const forsokPar: [number[], number, boolean][] = [[perKopi, 0, true], [perKopi, 1, true], [rekker[0], 0, true], [rekker[0], 1, true],
+    ...omvendt.flatMap((r) => [[r, 0, false], [r, 1, false]] as [number[], number, boolean][]),
+    ...rekker.flatMap((r) => [0, 1].map((st) => [r, st, false] as [number[], number, boolean]))];
   const maksPar = Math.max(6, Math.min(forsokPar.length, Math.floor(UTLEGG_BUDSJETT / Math.max(1, brikker.length))));
   for (const [r, st, pv] of forsokPar.slice(0, maksPar)) {
     const t0 = Date.now();
@@ -1180,8 +1189,10 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
     // platen prises etter brukt lengde over hele bredden: kortest lengde paa siste plate vinner, saa lavest hoeyde
     // (Eirik 27.11.2026: en 250 mm logo ble lagt i én rad 500 mm lang og 48 mm hoey, og hele bredden ble fakturert)
     // (flere plater: siste plate legges uansett om med kortest lengde under, saa der holder arealet)
-    const s: [number, number] = [pl.length, pl.length === 1 ? Math.ceil(sx) * 1e5 + sy : sx * sy];
-    if (!best || s[0] < best.s[0] || (s[0] === best.s[0] && s[1] < best.s[1])) best = { s, pl };
+    // saa faerrest foliefelt: én farge samlet paa én plate er ett felt å skjære og legge (Eirik 04.12.2026)
+    const felt = pl.reduce((n, P) => n + P.soner.filter((z) => z.farge !== "print").length, 0);
+    const s: [number, number, number] = [pl.length, felt, pl.length === 1 ? Math.ceil(sx) * 1e5 + sy : sx * sy];
+    if (!best || s[0] < best.s[0] || (s[0] === best.s[0] && (s[1] < best.s[1] || (s[1] === best.s[1] && s[2] < best.s[2])))) best = { s, pl };
   }
   // siste plate prises etter brukt lengde over hele bredden: legg den om med kortest lengde
   if (best!.pl.length > 1) {

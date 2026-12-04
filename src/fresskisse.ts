@@ -66,7 +66,8 @@ async function felles(b: FresBestilling, j: FresJobb): Promise<Felles> {
   if (v.has("folie")) deler.push(`innfarget folie ${koder.join(", ")}`);
   if (v.has("ingen")) deler.push(v.size === 1 ? "i platens farge" : "resten i platens farge");
   const kodeHex = new Map<string, string>();
-  for (const [id, k] of Object.entries(b.delFolie ?? {})) { const d = L.deler.find((x) => x.id === +id); if (d && !kodeHex.has(k)) kodeHex.set(k, d.bunn ?? d.farge); }
+  // folien har fargen som ble valgt, d.farge (400422: bunn var den sorte konturen, og feltene ble tegnet sorte)
+  for (const [id, k] of Object.entries(b.delFolie ?? {})) { const d = L.deler.find((x) => x.id === +id); if (d && !kodeHex.has(k)) kodeHex.set(k, d.farge); }
   return { L, valg, plateHex, overflate: deler.join(", "), kodeHex };
 }
 
@@ -176,8 +177,10 @@ function arbeid(b: FresBestilling, j: FresJobb): string[] {
   const soner = j.plater.flatMap((p) => p.soner ?? []);
   if (soner.length) {
     const flere = j.plater.filter((p) => p.soner?.length).length > 1;
-    for (const [i, p] of j.plater.entries()) for (const z of p.soner ?? [])
-      steg.push(`Skjær folie ${feltTekst(z, b.folieKoder?.[z.farge] ?? z.farge)}${flere ? ` (plate ${i + 1})` : ""}, og legg den på platen før fresing.`);
+    // maal og plassering staar paa platene i skissen; her bare hva som skjæres (Eirik 04.12.2026)
+    steg.push(`Skjær foliefeltene og legg dem på ${flere ? "platene" : "platen"} før fresing. Mål og plassering fra hjørnet nede til høyre står på ${flere ? "platene" : "platen"}.`);
+    for (const [i, p] of j.plater.entries()) { const zs = (p.soner ?? []).filter((z) => z.farge !== "print"); if (!zs.length) continue;
+      steg.push(`${flere ? `Plate ${i + 1}: ` : ""}${zs.map((z) => `${b.folieKoder?.[z.farge] ?? z.farge} ${Math.round(z.y1 - z.y0)} x ${Math.round(z.x1 - z.x0)} mm`).join(", ")}.`); }
   }
   if (pr.length) {
     steg.push(`Print på Colorado (${b.foliekode ?? "3165-215"}).`);
@@ -274,7 +277,7 @@ export async function byggProduksjonsskisse(b: FresBestilling, j: FresJobb, file
     for (const q of p.plasseringer) {
       if (q.del < 0) continue;
       const v = F.valg(q.del), d = j.deler.find((x2) => x2.id === q.del)!;
-      const fyll = v === "print" ? undefined : v === "folie" ? hexRgb(d.bunn ?? d.farge) : hexRgb(F.plateHex);
+      const fyll = v === "print" ? undefined : v === "folie" ? hexRgb(b.delFolie?.[q.del] != null || b.delFolie?.[d.opphav ?? -1] != null ? d.farge : d.bunn ?? d.farge) : hexRgb(F.plateHex);
       cp.drawSvgPath(sti(q.geo, 0, 0, s, PB), { x: 0, y: ch, color: fyll, borderColor: FRES, borderWidth: 0.6 });
     }
     for (const [mx, my] of p.merker) cp.drawCircle({ x: X(mx), y: Y(my), size: Math.max(1, 3 * s), color: INK });
@@ -289,6 +292,25 @@ export async function byggProduksjonsskisse(b: FresBestilling, j: FresJobb, file
       // maal: utlegget maalt fra origo nede til hoyre
       maalV(t, bunn - p.brukt[0] * s, bunn, xr + 6, komma(p.brukt[0]), 8);
       maalH(t, xr - p.brukt[1] * s, xr, bunn - PL * s - 8, komma(p.brukt[1]), 8);
+      // foliefeltene med maal fra origo (Eirik 04.12.2026: «tydelig hvor store de fargede feltene skal være og
+      // hvor de skal plasseres»): storrelse inne i feltet, avstand fra nedre kant som ordinat til venstre for
+      // platen, og fra hoyre kant naar feltet ikke ligger inntil
+      for (const z of p.soner ?? []) {
+        if (z.farge === "print") continue;
+        const fx0 = xr - z.y1 * s, fx1 = xr - z.y0 * s, fyT = bunn - z.x1 * s, fyB = bunn - z.x0 * s;
+        Lj(t, [fx0, fyB], [fx1, fyB], 0.9, INK); Lj(t, [fx0, fyT], [fx1, fyT], 0.9, INK);
+        Lj(t, [fx0, fyT], [fx0, fyB], 0.9, INK); Lj(t, [fx1, fyT], [fx1, fyB], 0.9, INK);
+        const kode = b.folieKoder?.[z.farge] ?? z.farge, w = Math.round(z.y1 - z.y0), h = Math.round(z.x1 - z.x0);
+        const linjer = [kode, `${w} x ${h}`, ...(Math.round(z.y0) > 0 ? [`${Math.round(z.y0)} fra høyre`] : [])];
+        const fs = Math.min(7, Math.max(5, (fyB - fyT - 4) / linjer.length / 1.15));
+        const bx = (fx0 + fx1) / 2, by0 = (fyT + fyB) / 2 - ((linjer.length - 1) * fs * 1.15) / 2 + fs * 0.35;
+        const bw = Math.max(...linjer.map((l) => t.bold.widthOfTextAtSize(ren(l), fs))) + 4;
+        page.drawRectangle({ x: bx - bw / 2, y: t.H - (by0 + (linjer.length - 1) * fs * 1.15 + fs * 0.45), width: bw, height: linjer.length * fs * 1.15 + 1, color: rgb(1, 1, 1), opacity: 0.85 });
+        linjer.forEach((l, k2) => T(t, bx, by0 + k2 * fs * 1.15, l, "bold", fs, INK, "c"));
+        // ordinat: avstand fra nedre platekant til feltets underkant
+        Lj(t, [x - 9, fyB], [fx0, fyB], 0.3, GREY, [1.5, 1.5]);
+        T(t, x - 2, fyB + 2.5, komma(z.x0), "bold", 6.5, INK, "r");
+      }
     } else {
       page.drawPage(lerret, { x, y: yb, width: cw, height: ch });
       maalH(t, x, x + p.brukt[0] * s, bunn - PB * s - 8, komma(p.brukt[0]), 8);
@@ -308,10 +330,15 @@ export async function byggProduksjonsskisse(b: FresBestilling, j: FresJobb, file
   T(t, kx, ly + 12, `Høyde ${Math.round(F.L.hoyde)} mm`, "reg", 8, GREY);
   let ay = ly + 34;
   T(t, kx, ay, "Arbeidsrekkefølge", "bold", 11); ay += 15;
-  for (const [n, st] of arbeid(b, j).entries()) {
-    const l = brytLinje(t.reg, st, 8.5, KOL - 14);
-    T(t, kx, ay, `${n + 1}.`, "bold", 8.5);
-    for (const r of l) { T(t, kx + 12, ay, r, "reg", 8.5); ay += 10.5; }
+  // teksten skal aldri gaa ned i bunnfeltet (400422: steg 8 til 10 sto oppaa logoen)
+  const stegL = arbeid(b, j), grense = 595 - 8 - fh - 6;
+  let fsA = 8.5;
+  const hoydeA = (f: number) => stegL.reduce((h2, st) => h2 + brytLinje(t.reg, st, f, KOL - 14).length * f * 1.24 + 3, 0);
+  while (fsA > 5.5 && ay + hoydeA(fsA) > grense) fsA -= 0.25;
+  for (const [n, st] of stegL.entries()) {
+    const l = brytLinje(t.reg, st, fsA, KOL - 14);
+    T(t, kx, ay, `${n + 1}.`, "bold", fsA);
+    for (const r of l) { T(t, kx + 12, ay, r, "reg", fsA); ay += fsA * 1.24; }
     ay += 3;
   }
   // CAPTOR viser PDF-en i fast skala: hele siden x3 (891 x 630 mm)

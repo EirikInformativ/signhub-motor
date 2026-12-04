@@ -891,6 +891,15 @@ bredden er minst `restBrukMm` (500 mm) og går på lager. Folie uten fargekode b
 velges før fila er lastet opp (Eirik 04.12.2026: «inkonsekvent at print er mulig å velge før»). Går foran
 print-bryteren. `test/foliefarge.ts` vokter dette.
 
+**Samme folie på samme plate, og feltene målt fra origo** (Eirik 04.12.2026, 400422 Byggoppdrag: rødt lå på
+alle tre platene). Utlegget velger færrest plater, så færrest foliefelt, så minst flate. Fargene prøves også i
+motsatt rekkefølge (minst flate først), så de små fargene samles på én plate nærmest origo før de store fyller
+platene. 400422: 8 felt ble 6, rødt på én plate. Produksjonsskissen tegner hvert felt med folie og mål inne i
+feltet, avstanden fra nedre kant som ordinat til venstre for platen, og fra høyre kant når feltet ikke ligger
+inntil. Feltet går `folieKant` (5 mm) forbi fresebanene i sin farge, og andre farger holdes `folieSikker` (10 mm)
+unna. Feltene tegnes i fargen som ble valgt (`d.farge`), ikke i konturfargen (`bunn`). Arbeidsrekkefølgen krymper
+skriften så den aldri går ned i bunnfeltet. `test/foliefarge.ts` vokter rødt på én plate.
+
 **Kappet plate er standard, hel plate når det trengs** (Eirik 02.12.2026: «de bør kappes i 2 for å være
 mer håndterbare med mindre det gir vesentlig prisøkning»). `levert_bredde/levert_lengde` på komponentvaren
 er den kappede platen, `bredde/lengde` den hele. `planleggValgt` i `src/skilt.ts` legger ut på kappet plate,
