@@ -267,7 +267,11 @@ function prisFresMaskin(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser, opt: 
   // lagvis folie oppå elementer med flere farger (utskåret folie-motoren)
   if (j.lag) {
     const m2 = j.lag.ark.reduce((a, k) => a + (k.breddeMm * k.lengdeMm) / 1e6, 0);
-    linjer.push({ navn: `Folie oppå, lagvis (${j.lag.ark.length} filer)`, detalj: s.folieInnprisM2 > 0 ? `${s.folieInnprisM2} kr/m² innpris, arkene fra utskåret folie-motoren` : "MANGLER innpris for folien", mengde: `${m2.toFixed(3)} m²`, inn: m2 * s.folieInnprisM2, ut: m2 * s.folieInnprisM2 * (1 + s.paaslagFolie), type: "material" });
+    // komponentvarens pris per folie naar den er gitt (skiltlinja), ellers fellesprisen
+    const prisAv = (k: string) => valg.foliePris?.[k] ?? s.folieInnprisM2;
+    const inn = j.lag.ark.reduce((a, k) => a + (k.breddeMm * k.lengdeMm) / 1e6 * prisAv(k.kode), 0);
+    const mangler = j.lag.ark.some((k) => !(prisAv(k.kode) > 0));
+    linjer.push({ navn: `Folie oppå, lagvis (${j.lag.ark.length} filer)`, detalj: mangler ? "MANGLER innpris for folien" : `${[...new Set(j.lag.ark.map((k) => k.kode))].join(", ")}, arkene fra utskåret folie-motoren`, mengde: `${m2.toFixed(3)} m²`, inn, ut: inn * (1 + s.paaslagFolie), type: "material" });
   }
   // arbeidstid
   // oppstartsbolken (oppstart + avslutning) har fast utpris; resten er loepende arbeid

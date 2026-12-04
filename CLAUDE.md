@@ -894,10 +894,19 @@ print-bryteren. `test/foliefarge.ts` vokter dette.
 **Samme folie på samme plate, og feltene målt fra origo** (Eirik 04.12.2026, 400422 Byggoppdrag: rødt lå på
 alle tre platene). Utlegget velger færrest plater, så færrest foliefelt, så minst flate. Fargene prøves også i
 motsatt rekkefølge (minst flate først), så de små fargene samles på én plate nærmest origo før de store fyller
-platene. 400422: 8 felt ble 6, rødt på én plate. Produksjonsskissen tegner hvert felt med folie og mål inne i
-feltet, avstanden fra nedre kant som ordinat til venstre for platen, og fra høyre kant når feltet ikke ligger
-inntil. Feltet går `folieKant` (5 mm) forbi fresebanene i sin farge, og andre farger holdes `folieSikker` (10 mm)
-unna. Feltene tegnes i fargen som ble valgt (`d.farge`), ikke i konturfargen (`bunn`). Arbeidsrekkefølgen krymper
+platene, men færre plater går alltid foran. 400422 uten sort kant: 8 felt ble 6, rødt på én plate.
+**Feltene ligger kant i kant** (`feltKantIKant`): det første helt i hjørnet nede til høyre, de neste rett oppå,
+alle fra høyre kant, så montøren bare trenger målene. Grensen mellom to farger ligger midt i glippen mellom
+elementene, minst `folieSikker` (10 mm) til hver side; det siste feltet går `folieSikker` forbi elementene.
+Skissen viser folie og mål inne i hvert felt.
+
+**Elementer med flere farger og innfarget folie** (Eirik 04.12.2026, B-søylen i Byggoppdrag: sort kant, grønn
+flate, grå B). `skiltFarger` gir alle fargene i hvert element, også kanten (#000000), så hver kan få folie.
+`prisSkilt`/`lagSkiltFiler` setter `delLagFolie`: bunnfargen (kanten) ligger som felt på platen og freses med
+elementet, fargene oppå skjæres lagvis i kjorJobb og legges på etter fresingen (grønt, og B i hvit folie oppå:
+Eirik vil ikke ha B negativ, det gir null toleranse og en glippe sort). En farge valgt som platens skjæres
+`negativt` ut av alle lagene, og da ligger også bunnfargen i stabelen (`bunnILag`). En farge med samme folie
+som bunnen skjæres ut av lagene over, så bunnen synes. Lagfilene prises med komponentvarens pris per folie. Feltene tegnes i fargen som ble valgt (`d.farge`), ikke i konturfargen (`bunn`). Arbeidsrekkefølgen krymper
 skriften så den aldri går ned i bunnfeltet. `test/foliefarge.ts` vokter rødt på én plate.
 
 **Kappet plate er standard, hel plate når det trengs** (Eirik 02.12.2026: «de bør kappes i 2 for å være

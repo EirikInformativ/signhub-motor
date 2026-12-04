@@ -75,6 +75,7 @@ export interface FresBestilling {
   foliePris?: Record<string, number>;
   /** element med flere farger og innfarget folie: foliekode per farge (hex) som skjæres lagvis oppå,
    *  med utskåret folie-motoren (Eirik 27.11.2026, Byggoppdrag) */
+  /** per element: farge -> foliekode, eller "negativt" (skjæres ut av alle lagene under) */
   delLagFolie?: Record<number, Record<string, string>>;
   /** plateskilt: hele artboardet er skiltet, innholdet printes (pdf er gjort om med somPlateskilt) */
   plateskilt?: boolean;
@@ -564,12 +565,30 @@ const KJERNER = new WeakMap<MultiPoly, Variant[]>();
 /** Foliefeltet som skjæres og legges paa platen: elementene i fargen + folieKant, inn til platekanten naar det er naer. */
 export function foliefelt(z: FolieSone, plate: { lengde: number; bredde: number }): [number, number, number, number] {
   const k = FRES_GEO.folieKant, naer = FRES_GEO.platekant + k;
-  let x0 = z.x0 - k, y0 = z.y0 - k, x1 = z.x1 + k, y1 = z.y1 + k;
-  if (x0 < naer) x0 = 0; if (y0 < naer) y0 = 0;
+  // feltet går alltid fra hoyre kant (Eirik 04.12.2026: lagt nede til hoyre, kant i kant)
+  let x0 = z.x0 - k, x1 = z.x1 + k, y1 = z.y1 + k; const y0 = 0;
+  if (x0 < naer) x0 = 0;
   if (x1 > plate.lengde - naer) x1 = plate.lengde; if (y1 > plate.bredde - naer) y1 = plate.bredde;
   return [Math.max(0, x0), Math.max(0, y0), Math.min(plate.lengde, x1), Math.min(plate.bredde, y1)];
 }
 const utvid = (r: [number, number, number, number], d: number): [number, number, number, number] => [r[0] - d, r[1] - d, r[2] + d, r[3] + d];
+
+/** Foliefeltene kant i kant fra origo (Eirik 04.12.2026): første felt helt i hjørnet nede til høyre, neste
+ *  rett oppå osv., så montøren bare trenger maalene. Grensen mellom to farger ligger midt i glippen mellom
+ *  elementene (minst folieSikker inn til hver side), og hvert felt går fra hoyre kant. */
+function feltKantIKant(soner: FolieSone[], plate: { lengde: number; bredde: number }): FolieSone[] {
+  const ut: FolieSone[] = [];
+  for (let i = 0; i < soner.length; i++) {
+    const z = soner[i];
+    if (z.farge === "print") continue;
+    const [fx0, , fx1, fy1] = foliefelt(z, plate);
+    const forrige = soner[i - 1], neste = soner[i + 1];
+    const x0 = !forrige ? 0 : forrige.farge === "print" ? fx0 : ut.length ? ut[ut.length - 1].x1 : (forrige.x1 + z.x0) / 2;
+    const x1 = neste && neste.farge !== "print" ? (z.x1 + neste.x0) / 2 : Math.max(fx1, Math.min(plate.lengde, z.x1 + FRES_GEO.folieSikker));
+    ut.push({ farge: z.farge, x0, y0: 0, x1, y1: fy1 });
+  }
+  return ut;
+}
 
 /** platevis: fyll én plate ferdig med det som faar plass (stoerst foerst) foer neste aapnes */
 function legUt(brikker: Brikke[], rekkef: number[], st: number, plate: FresPlate, platevis = false) {
@@ -939,21 +958,27 @@ async function lagvis(b: FresBestilling, j: FresJobb): Promise<{ lag: NonNullabl
   const farger = new Set<string>();
   for (const d of j.deler) {
     const orig = d.opphav ?? d.id;
-    if ((b.delValg[d.id] ?? b.delValg[orig]) !== "folie") continue;
     const kart = b.delLagFolie[orig], od = L.deler.find((x) => x.id === orig);
     if (!kart || !od?.flerfarget || !od.farger) continue;
+    // hele stabelen paa plotteren (Eirik 04.12.2026, B-soeylen i Byggoppdrag): har bunnfargen selv en kode i
+    // kartet, ligger den ikke som felt paa platen, og et negativt utskjaert motiv gaar gjennom alle lagene
+    const somFelt = (b.delValg[d.id] ?? b.delValg[orig]) === "folie";
+    const bunnILag = !somFelt && !!kart[od.bunn ?? od.farge];
+    if (!bunnILag && !somFelt) continue;
     const n = j.plater.reduce((a, p) => a + p.plasseringer.filter((q) => q.del === d.id).length, 0);
     if (!n) continue;
     const pdf = await lagPdf(d.geo, L.lag);
     const an = await analyserFil(pdf);
     const folier = an.farger.map((f) => {
       const hx = od.farger!.reduce((a, c) => naer(c.hex, f.hex) < naer(a.hex, f.hex) ? c : a).hex;
-      if (naer(hx, od.bunn ?? od.farge) < 8) return "negativt" as const;
+      if (!bunnILag && naer(hx, od.bunn ?? od.farge) < 8) return "negativt" as const;
       const kode = kart[hx];
+      if (kode === "negativt") return "negativt" as const;
       if (!kode) { adv.push(`${navnAv.get(orig) ?? "Et element"}: fargen ${hx} mangler foliekode og slås sammen med en annen farge.`); return null; }
       farger.add(hx);
       return { kode, hex: hx, breddeMm: 1260 };
     });
+    if (!folier.some((f) => f && f !== "negativt")) continue;   // ingenting å legge oppå
     const [x0, , x1] = bbox(d.geo);
     linjer.push({ navn: `${navnAv.get(orig) ?? d.navn}${d.opphav !== undefined ? ` del ${d.id}` : ""}`, pdf, breddeMm: x1 - x0, antall: n, folier, lagvis: true });
     stk += n;
@@ -1209,7 +1234,7 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
     const m = FRES_GEO.platekant;
     const sonerUt = P.soner.filter((z) => z.farge !== "print");
     void m;
-    const ut: PlateUtlegg = { soner: sonerUt.length ? sonerUt.map((z) => { const [x0, y0, x1, y1] = foliefelt(z, b.plate); return { farge: z.farge, x0, y0, x1, y1 }; }) : undefined, plasseringer: P.pl, merker: [], brukt: [Math.min(b.plate.lengde, mx + FRES_GEO.platekant), Math.min(b.plate.bredde, my + FRES_GEO.platekant)] };
+    const ut: PlateUtlegg = { soner: sonerUt.length ? feltKantIKant(P.soner, b.plate) : undefined, plasseringer: P.pl, merker: [], brukt: [Math.min(b.plate.lengde, mx + FRES_GEO.platekant), Math.min(b.plate.bredde, my + FRES_GEO.platekant)] };
     if (modus === "plateprint") {
       const pa = P.pl.filter((q) => q.del >= 0 && L.deler.find((d) => d.id === q.del)?.print).map((q) => q.geo);
       const r = pa.length ? regmerker(union(...pa)) : null;

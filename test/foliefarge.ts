@@ -37,6 +37,14 @@ import { prisSkilt, lagSkiltFiler, skiltFarger, produksjonskode } from "../src/s
     const rb: any = await lagSkiltFiler({ ...base, pdf: bp, breddeMm: 6200, print: false, farger: fb, ordrenr: "400422" });
     const fres = rb.filer.filter((x: any) => / Fres /.test(x.navn));
     sjekk(fres.filter((x: any) => /751-027G/.test(x.navn)).length === 1, `rødt på én plate (${fres.map((x: any) => x.navn.replace(/^.*folie /, "")).join(" | ")})`);
+    // feltene kant i kant fra origo: første felt i hjørnet, de neste rett oppå, alle fra hoyre kant
+    // B-soeylen (Eirik 04.12.2026): sort i bunn som felt, groent og hvit B oppå som lagfiler
+    const fa = await skiltFarger(bp);
+    sjekk(fa.some((x) => x.hex === "#000000"), `den sorte kanten er en egen farge (${fa.map((x) => x.hex).join(", ")})`);
+    const r2: any = await lagSkiltFiler({ ...base, pdf: bp, breddeMm: 6200, print: false, farger: { ...fb, "#000000": Fo("751-070G") }, ordrenr: "400422" });
+    const lagN = r2.filer.map((x: any) => x.navn).filter((n: string) => /Kiss/.test(n));
+    sjekk(lagN.some((n: string) => /751-068G/.test(n)) && lagN.some((n: string) => /751-010G/.test(n)) && !lagN.some((n: string) => /751-070G/.test(n)), `grønt og hvit B oppå, sort som felt (${lagN.join(" | ")})`);
+    sjekk(r2.pris.linjer.some((l: any) => /lagvis/.test(l.navn) && l.inn > 0), "lagfilene er priset med komponentvarens pris");
   }
   console.log(feil ? `${feil} feil` : "alt ok"); process.exit(feil ? 1 : 0);
 })();

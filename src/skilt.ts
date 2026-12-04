@@ -237,25 +237,57 @@ async function planlegg2(x: SkiltBestilling, hel = false): Promise<Plan | { mang
     const delValg: Record<number, "print" | "folie" | "ingen"> = {};
     const delFolie: Record<number, string> = {};
     const folieKoder: Record<string, string> = {}, foliePris: Record<string, number> = {};
+    const delLagFolie: Record<number, Record<string, string>> = {};
+    const valgFor = (hex: string, somPl: boolean) => (x.farger ? Object.entries(x.farger).find(([h]) => h.toLowerCase() === String(hex).toLowerCase())?.[1] : undefined)
+      ?? (x.standard && !somPl ? x.standard : undefined);
+    const taKode = (hex: string, f: { kode: string; prisM2: number }) => {
+      const kode = produksjonskode(f.kode); folieKoder[kode] = kode;
+      if (f.prisM2 > 0) foliePris[kode] = f.prisM2; else advarsler.push(`Folien ${kode} mangler innpris i komponentvarene.`);
+      void hex; return kode;
+    };
     for (const g of L.grupper) for (const id of g.deler) {
       const d = L.deler[id]; const somPlate = !d.flerfarget && lik(d.farge, pl.farge);
-      const fv = (x.farger ? Object.entries(x.farger).find(([h]) => h.toLowerCase() === String(d.farge).toLowerCase())?.[1] : undefined)
-        ?? (x.standard && !somPlate ? x.standard : undefined);
+      // element med flere farger og innfarget folie (Eirik 04.12.2026, B-soeylen i Byggoppdrag: sort i bunn,
+      // groent oppå, B i hvit folie oppå det): fargene oppå skjæres lagvis. En farge valgt som platens skjæres
+      // negativt ut av alle lagene under, og da ligger ogsaa bunnfargen i stabelen i stedet for som felt
+      if (d.flerfarget && Array.isArray(d.farger) && d.farger.length > 1) {
+        const vs = d.farger.map((c: any) => ({ hex: String(c.hex).toUpperCase(), v: valgFor(c.hex, lik(c.hex, pl.farge)) }));
+        if (vs.some((q: any) => q.v?.valg === "folie") && !vs.some((q: any) => q.v?.valg === "print")) {
+          const bunn = String(d.bunn ?? d.farge).toUpperCase(), kart: Record<string, string> = {};
+          for (const q of vs) {
+            // en farge med egen folie legges oppå, ogsaa naar den er lik platen (Eirik 04.12.2026: B i hvit folie,
+            // ellers er det null toleranse mellom groent og sort, og en glippe sort kommer til syne)
+            if (!q.v || q.v.valg !== "folie") { kart[q.hex] = "negativt"; continue; }
+            if (!q.v.folie?.kode) { advarsler.push(`Fargen ${q.hex} er satt til folie, men mangler fargekode. Den skjæres ut.`); kart[q.hex] = "negativt"; continue; }
+            kart[q.hex] = taKode(q.hex, q.v.folie);
+          }
+          const negativt = vs.some((q: any) => q.hex !== bunn && kart[q.hex] === "negativt");
+          if (negativt || kart[bunn] === "negativt" || !kart[bunn]) delValg[id] = "ingen";
+          else {
+            delValg[id] = "folie"; delFolie[id] = kart[bunn]; delete kart[bunn];
+            // samme folie som bunnen ligger allerede der: skjæres ut av lagene over, saa bunnen synes
+            // (Byggoppdrag: den nesten sorte ruten med sort kant ga en ekstra 070-fil oppå 070)
+            for (const h of Object.keys(kart)) if (kart[h] === delFolie[id]) kart[h] = "negativt";
+          }
+          // ingenting igjen å legge oppå: elementet er bare bunnfargen
+          if (Object.values(kart).some((v) => v !== "negativt")) delLagFolie[id] = kart;
+          continue;
+        }
+      }
+      const fv = valgFor(d.farge, somPlate);
       if (fv) {
         delValg[id] = fv.valg;
         if (fv.valg === "folie") {
           if (!fv.folie?.kode) { advarsler.push(`Fargen ${d.farge} er satt til folie, men mangler fargekode. Den blir platens farge.`); delValg[id] = "ingen"; continue; }
-          const kode = produksjonskode(fv.folie.kode);
-          delFolie[id] = kode; folieKoder[kode] = kode;
-          if (fv.folie.prisM2 > 0) foliePris[kode] = fv.folie.prisM2;
-          else advarsler.push(`Folien ${kode} mangler innpris i komponentvarene.`);
+          delFolie[id] = taKode(d.farge, fv.folie);
         }
         continue;
       }
       delValg[id] = somPlate ? "ingen" : x.print ? "print" : "ingen";
       if (!somPlate && !x.print) advarsler.push("Logoen har farger som ikke er platens farge, og print er av. De delene blir platens farge.");
     }
-    b = { ...felles, pdf, delValg, ...(Object.keys(delFolie).length ? { delFolie, folieKoder, foliePris } : {}) };
+    b = { ...felles, pdf, delValg, ...(Object.keys(delFolie).length || Object.keys(delLagFolie).length ? { delFolie, folieKoder, foliePris } : {}),
+      ...(Object.keys(delLagFolie).length ? { delLagFolie } : {}) };
     // Fyller det som synes bare en liten del av tegneflaten, er resten baner uten fyll og strek
     // (Innovex 310562, 02.12.2026: INNOVEX lå bare som usynlige baner, bare ikonet kom med og ble 6200 mm bredt)
     let usynlig = "";
@@ -324,7 +356,13 @@ export async function skiltForhold(pdf: Uint8Array): Promise<number> {
 export async function skiltFarger(pdf: Uint8Array): Promise<{ hex: string; andel: number; flerfarget: boolean }[]> {
   const L: any = await lesDeler(pdf.slice(0), 1000);
   const sum = new Map<string, { a: number; fl: boolean }>();
-  for (const d of L.deler) { const k = String(d.farge).toUpperCase(); const v = sum.get(k) ?? { a: 0, fl: false }; v.a += d.areal; v.fl ||= !!d.flerfarget; sum.set(k, v); }
+  // alle fargene i hvert element, ikke bare den som dekker mest (Byggoppdrag: den sorte kanten rundt
+  // feltene kom ikke med, og kunne ikke få folie)
+  for (const d of L.deler) {
+    // gradienter gir trinn, ikke farger: der står bare fargen som dekker mest (Innovex 310562)
+    const fa = !L.gradient && Array.isArray(d.farger) && d.farger.length ? d.farger : [{ hex: d.farge, andel: 1 }];
+    for (const c of fa) { const k = String(c.hex).toUpperCase(); const v = sum.get(k) ?? { a: 0, fl: false }; v.a += d.areal * c.andel; v.fl ||= !!d.flerfarget; sum.set(k, v); }
+  }
   const tot = [...sum.values()].reduce((a, v) => a + v.a, 0) || 1;
   return [...sum.entries()].map(([hex, v]) => ({ hex, andel: v.a / tot, flerfarget: v.fl })).sort((a, b) => b.andel - a.andel);
 }

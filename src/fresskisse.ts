@@ -178,7 +178,7 @@ function arbeid(b: FresBestilling, j: FresJobb): string[] {
   if (soner.length) {
     const flere = j.plater.filter((p) => p.soner?.length).length > 1;
     // maal og plassering staar paa platene i skissen; her bare hva som skjæres (Eirik 04.12.2026)
-    steg.push(`Skjær foliefeltene og legg dem på ${flere ? "platene" : "platen"} før fresing. Mål og plassering fra hjørnet nede til høyre står på ${flere ? "platene" : "platen"}.`);
+    steg.push(`Skjær foliefeltene og legg dem på ${flere ? "platene" : "platen"} før fresing: det første helt i hjørnet nede til høyre, de neste kant i kant oppover, i rekkefølgen under.`);
     for (const [i, p] of j.plater.entries()) { const zs = (p.soner ?? []).filter((z) => z.farge !== "print"); if (!zs.length) continue;
       steg.push(`${flere ? `Plate ${i + 1}: ` : ""}${zs.map((z) => `${b.folieKoder?.[z.farge] ?? z.farge} ${Math.round(z.y1 - z.y0)} x ${Math.round(z.x1 - z.x0)} mm`).join(", ")}.`); }
   }
@@ -203,7 +203,7 @@ function arbeid(b: FresBestilling, j: FresJobb): string[] {
   if (b.fals) steg.push("Bytt til V-fres og fres falsen (18 000 rpm).");
   if (j.plater.some((p) => p.kapp || p.kappL)) steg.push("Kapp-linjene freses til slutt. Restene av platen går tilbake på lager.");
   if (j.skiltForm?.bukk) steg.push(`Buk platen langs innhukene (${j.skiltForm.bukk.antall === 2 ? "to sider" : "én side"}, ${j.skiltForm.bukk.mm} mm fra kanten).`);
-  if (j.lag) steg.push("Skjær lagfilene, luk og legg fargene oppå etter fresingen, innenfor ytterkanten.");
+  if (j.lag) steg.push("Skjær lagfilene, luk og legg dem på elementene etter fresingen, nederste farge først.");
   steg.push("Kvalitetssikre, rydd og pakk.");
   return steg;
 }
@@ -292,24 +292,20 @@ export async function byggProduksjonsskisse(b: FresBestilling, j: FresJobb, file
       // maal: utlegget maalt fra origo nede til hoyre
       maalV(t, bunn - p.brukt[0] * s, bunn, xr + 6, komma(p.brukt[0]), 8);
       maalH(t, xr - p.brukt[1] * s, xr, bunn - PL * s - 8, komma(p.brukt[1]), 8);
-      // foliefeltene med maal fra origo (Eirik 04.12.2026: «tydelig hvor store de fargede feltene skal være og
-      // hvor de skal plasseres»): storrelse inne i feltet, avstand fra nedre kant som ordinat til venstre for
-      // platen, og fra hoyre kant naar feltet ikke ligger inntil
+      // foliefeltene med maal (Eirik 04.12.2026): de ligger kant i kant fra hjørnet nede til hoyre, saa
+      // storrelsen inne i feltet er nok
       for (const z of p.soner ?? []) {
         if (z.farge === "print") continue;
         const fx0 = xr - z.y1 * s, fx1 = xr - z.y0 * s, fyT = bunn - z.x1 * s, fyB = bunn - z.x0 * s;
         Lj(t, [fx0, fyB], [fx1, fyB], 0.9, INK); Lj(t, [fx0, fyT], [fx1, fyT], 0.9, INK);
         Lj(t, [fx0, fyT], [fx0, fyB], 0.9, INK); Lj(t, [fx1, fyT], [fx1, fyB], 0.9, INK);
         const kode = b.folieKoder?.[z.farge] ?? z.farge, w = Math.round(z.y1 - z.y0), h = Math.round(z.x1 - z.x0);
-        const linjer = [kode, `${w} x ${h}`, ...(Math.round(z.y0) > 0 ? [`${Math.round(z.y0)} fra høyre`] : [])];
+        const linjer = [kode, `${w} x ${h}`];
         const fs = Math.min(7, Math.max(5, (fyB - fyT - 4) / linjer.length / 1.15));
         const bx = (fx0 + fx1) / 2, by0 = (fyT + fyB) / 2 - ((linjer.length - 1) * fs * 1.15) / 2 + fs * 0.35;
         const bw = Math.max(...linjer.map((l) => t.bold.widthOfTextAtSize(ren(l), fs))) + 4;
         page.drawRectangle({ x: bx - bw / 2, y: t.H - (by0 + (linjer.length - 1) * fs * 1.15 + fs * 0.45), width: bw, height: linjer.length * fs * 1.15 + 1, color: rgb(1, 1, 1), opacity: 0.85 });
         linjer.forEach((l, k2) => T(t, bx, by0 + k2 * fs * 1.15, l, "bold", fs, INK, "c"));
-        // ordinat: avstand fra nedre platekant til feltets underkant
-        Lj(t, [x - 9, fyB], [fx0, fyB], 0.3, GREY, [1.5, 1.5]);
-        T(t, x - 2, fyB + 2.5, komma(z.x0), "bold", 6.5, INK, "r");
       }
     } else {
       page.drawPage(lerret, { x, y: yb, width: cw, height: ch });
