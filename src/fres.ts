@@ -404,24 +404,20 @@ export function grupper(deler: Del[]): Gruppe[] {
 }
 
 /**
- * Regmerker som i fasiten: fire hjoerner, flukt med topp og bunn, pluss retningsmerke nede til hoyre.
- * Staaende (Eirik 04.12.2026): fresen tenker vertikalt, med origo nede til hoyre. Platen staar med
- * lengden opp (staaende(x, y) = (-y, x) fra liggende platekoordinater), og regel og dobbeltmerke regnes
- * i den staaende rammen, saa de doble merkene staar over hverandre nede til hoyre paa den staaende platen.
+ * Regmerker som i fasiten: fire hjoerner, ute paa platens lengde og flukt med kantene paa tvers, pluss
+ * retningsmerket. Staaende (Eirik 04.12.2026): fresen tenker vertikalt med origo nede til hoyre, og
+ * staaende (X, Y) = (-y, x) fra liggende platekoordinater. Merket nede til hoyre paa den staaende platen er
+ * liggende [x0 - ..., y0 + R], og dobbeltmerket legges rett under det (liggende -x), saa de to staar over
+ * hverandre nede til hoyre. Merkene ligger ute langs platens lengde, saa printet faar hele bredden (1220).
  */
 export function regmerker(gruppe: MultiPoly, staaende = true): { sentre: Pt[]; thru: [number, number, number, number] } {
-  if (staaende) {
-    const r = regmerker(roter(gruppe, 90), false);
-    const [X0, Y0, X1, Y1] = r.thru;
-    return { sentre: r.sentre.map(([X, Y]) => [Y, -X] as Pt), thru: [Y0, -X1, Y1, -X0] };
-  }
   const { regR: R, klaring, thruUtenfor } = FRES_GEO;
   const [ix0, iy0, ix1, iy1] = bbox(gruppe);
   let dx = FRES_GEO.regSide;
   let sentre: Pt[] = [];
   for (let n = 0; n < 60; n++, dx += 0.5) {
     sentre = [[ix0 - dx - R, iy1 - R], [ix1 + dx + R, iy1 - R], [ix0 - dx - R, iy0 + R],
-              [ix1 + dx + R, iy0 + R], [ix1 + dx + R, iy0 + 3 * R + 6]];
+              [ix1 + dx + R, iy0 + R], staaende ? [ix0 - dx - 3 * R - 6, iy0 + R] : [ix1 + dx + R, iy0 + 3 * R + 6]];
     const m = union(...sentre.map(([x, y]) => sirkel(x, y, R)));
     if (avstand(gruppe, m) >= klaring) break;
   }
@@ -1119,9 +1115,9 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
     return { ...jp, modus: "plateprint", deler: L.deler, plater: [...jp.plater, ...jh.plater], advarsler: [...new Set([...adv, ...jp.advarsler, ...jh.advarsler])] };
   }
   PRINT_SONE_SPERRES = modus === "plateprint";
-  // staaende regmerker ligger utenfor printet paa tvers av platen (liggende y), saa marginen er der
-  KANT_X = FRES_GEO.platekant;
-  KANT_Y = modus === "plateprint" ? FRES_GEO.platekant + FRES_GEO.regSide + 2 * FRES_GEO.regR + FRES_GEO.thruUtenfor + 2 : FRES_GEO.platekant;
+  // regmerkene ligger ute langs platens lengde (liggende x), med dobbeltmerket ytterst
+  KANT_X = modus === "plateprint" ? FRES_GEO.platekant + FRES_GEO.regSide + 4 * FRES_GEO.regR + 6 + FRES_GEO.thruUtenfor + 2 : FRES_GEO.platekant;
+  KANT_Y = FRES_GEO.platekant;
   const printDeler = modus === "plateprint" ? [] : L.deler.filter((d) => d.print);
   const gruppe = printDeler.length ? union(...printDeler.map((d) => d.geo)) : null;
   let merker: Pt[] = [], thru: [number, number, number, number] | null = null;

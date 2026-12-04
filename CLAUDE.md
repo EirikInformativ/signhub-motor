@@ -867,9 +867,10 @@ skala når logoen er skalert opp), ellers ble en logo skalert 20 ganger 0,3 mm u
 
 **Fresen tenker vertikalt** (Eirik 04.12.2026). Platen står med lengden opp og origo nede til høyre,
 som på CNC-maskiner. Utlegget regnes liggende som før, og fresefilene skrives stående: (X, Y) = (-y, x),
-så liggende (0, 0) havner nede til høyre. Regmerkene regnes i den stående rammen (`regmerker(gruppe,
-staaende = true)`): ute på sidene, flukt med topp og bunn, og **dobbeltmerket over hverandre nede til
-høyre**. Printfila dreies likt (`dreiSide`), og produksjonsskissen tegner platene stående (lerret dreid
+så liggende (0, 0) havner nede til høyre. Regmerkene ligger ute langs platens lengde (over og under
+printet på den stående platen), flukt med sidene, og **dobbeltmerket står rett under merket nede til
+høyre** (`regmerker(gruppe, staaende = true)`). Slik får printet hele platebredden: med merkene på tvers
+mistet det 50 mm av 1220 og ble dyrere (400420: 16 866 mot 16 744 kr). Printfila dreies likt (`dreiSide`), og produksjonsskissen tegner platene stående (lerret dreid
 90°), med «thru-kanten X mm fra høyre og Y mm fra nedre platekant». Printgruppen dreies ikke fritt lenger:
 0°, eller 90° bare når den ellers ikke får plass. Summa og hel plate står som før (ikke fres).
 FJERN MEG-feltet kan bli flere biter med stående merker; det meldes (Eirik valgte det framfor et utlegg
