@@ -353,7 +353,17 @@ async function lesDelerFersk(pdf: Uint8Array, breddeMm: number) {
   const tilMm = (mp: MultiPoly): MultiPoly =>
     mp.map((p) => p.map((r) => r.map(([x, y]) => [(x - X0) * k, (y - Y0) * k] as Pt)));
   const lag = g.lag.map((l) => ({ hex: l.hex, hvit: l.hvit, flate: tilMm(l.flate) }));
-  const alle = union(...lag.map((l) => l.flate));
+  // det fresen kan lage (Eirik 10.12.2026, Hardanger Målarmeister): deler nærmere hverandre enn klaringen
+  // slås sammen, og spor og hull smalere enn fresen fylles (morfologisk lukking med halve klaringen). Fargene
+  // skilles av folien eller printet, ikke av fresen. Konvekse hjørner står; innvendige får fresens radius.
+  const r = FRES_GEO.klaring / 2;
+  const raa = union(...lag.map((l) => l.flate));
+  let alle = raa;
+  try {
+    const lukket = buffer(buffer(raa, r), -r);
+    // bare når lukkingen faktisk fyller noe: ellers står geometrien urørt (radiene på et plateskilt)
+    if (lukket.length && arealMp(diff(lukket, raa)) > 1) alle = union(lukket, raa);
+  } catch { /* står som den er */ }
   const farget = union(...lag.filter((l) => !l.hvit).map((l) => l.flate));
   const deler: Del[] = [];
   alle.forEach((poly0) => {

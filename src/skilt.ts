@@ -230,12 +230,15 @@ async function planlegg2(x: SkiltBestilling, hel = false): Promise<Plan | { mang
     j = await planleggSkilt(b);
   } else {
     let pdf = x.pdf!;
-    let L: any = await lesDeler(pdf.slice(0), 1000);
+    // lest i ferdig bredde, som fresemotoren leser den: delene slås sammen etter klaringen i mm, så
+    // numrene må være de samme (Hardanger Målarmeister: lest i 1000 mm var HM og penselstrøket ett element,
+    // i 1500 mm to, og valget per farge traff feil element)
+    let L: any = await lesDeler(pdf.slice(0), x.breddeMm);
     // ulåst på linja: motivet strekkes i høyden til målene (som i skiltkalkulatoren)
     const hy = Number(x.hoydeMm);
     if (x.laast === false && hy > 0 && L.hoyde > 0) {
-      const fy = (hy / x.breddeMm) / (L.hoyde / 1000);
-      if (Math.abs(fy - 1) > 1e-3) { pdf = await strekk(pdf, fy); L = await lesDeler(pdf.slice(0), 1000); }
+      const fy = (hy / x.breddeMm) / (L.hoyde / x.breddeMm);
+      if (Math.abs(fy - 1) > 1e-3) { pdf = await strekk(pdf, fy); L = await lesDeler(pdf.slice(0), x.breddeMm); }
     }
     const delValg: Record<number, "print" | "folie" | "ingen"> = {};
     const delFolie: Record<number, string> = {};

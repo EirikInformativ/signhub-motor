@@ -909,6 +909,13 @@ Eirik vil ikke ha B negativ, det gir null toleranse og en glippe sort). En farge
 som bunnen skjæres ut av lagene over, så bunnen synes. Lagfilene prises med komponentvarens pris per folie. Feltene tegnes i fargen som ble valgt (`d.farge`), ikke i konturfargen (`bunn`). Arbeidsrekkefølgen krymper
 skriften så den aldri går ned i bunnfeltet. `test/foliefarge.ts` vokter rødt på én plate.
 
+**Det fresen kan lage** (Eirik 10.12.2026, 400428 Hardanger Målarmeister). `lesDelerFersk` lukker formen
+morfologisk med halve `klaring` (4 mm): deler nærmere hverandre enn 8 mm blir ett element, og spor og hull
+smalere enn fresen fylles. Fargene skilles av folien eller printet, ikke av fresen. Bare når lukkingen fyller
+noe (over 1 mm²), ellers står geometrien urørt. `skilt.ts` leser delene i ferdig bredde, ikke i 1000 mm, så
+elementnumrene er de samme som fresemotorens (Hardanger: i 1000 mm var HM og penselstrøket ett element, i
+1500 mm to, og valget per farge traff feil). `test/foliefarge.ts` vokter dette.
+
 **Kappet plate er standard, hel plate når det trengs** (Eirik 02.12.2026: «de bør kappes i 2 for å være
 mer håndterbare med mindre det gir vesentlig prisøkning»). `levert_bredde/levert_lengde` på komponentvaren
 er den kappede platen, `bredde/lengde` den hele. `planleggValgt` i `src/skilt.ts` legger ut på kappet plate,

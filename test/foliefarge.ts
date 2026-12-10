@@ -1,6 +1,7 @@
 // Innfarget folie per farge på utfreste skilt (Eirik 04.12.2026): valget farge for farge, komponentvarens pris,
 // og folien regnet på 1260-rullen som platekapp. Kjøres fra test/: npx tsx foliefarge.ts
 import { readFileSync } from "fs";
+import { lesDeler } from "../src/fres.ts";
 import { prisSkilt, lagSkiltFiler, skiltFarger, produksjonskode } from "../src/skilt.ts";
 (async () => {
   let feil = 0;
@@ -45,6 +46,17 @@ import { prisSkilt, lagSkiltFiler, skiltFarger, produksjonskode } from "../src/s
     const lagN = r2.filer.map((x: any) => x.navn).filter((n: string) => /Kiss/.test(n));
     sjekk(lagN.some((n: string) => /751-068G/.test(n)) && lagN.some((n: string) => /751-010G/.test(n)) && !lagN.some((n: string) => /751-070G/.test(n)), `grønt og hvit B oppå, sort som felt (${lagN.join(" | ")})`);
     sjekk(r2.pris.linjer.some((l: any) => /lagvis/.test(l.navn) && l.inn > 0), "lagfilene er priset med komponentvarens pris");
+  }
+  // Hardanger Målarmeister (Eirik 10.12.2026): HM og penselstrøket nærmere enn klaringen er ett element, og
+  // oransje folie med HM negativt ut gir en lagfil, ikke bare sort plate
+  {
+    const hp = new Uint8Array(readFileSync("hardanger.pdf"));
+    const Lh: any = await lesDeler(hp.slice(), 1500);
+    sjekk(Lh.deler.some((d: any) => d.flerfarget && d.farger.length === 2), "HM og penselstrøket er ett element i 1500 mm");
+    const fh = { "#F98E2B": { valg: "folie", folie: { varenr: "820200", kode: "751-034G", prisM2: 72.78 } }, "#253746": { valg: "ingen" } };
+    const plS = { ...base.plate, navn_velger: "PVC Sort 10 mm" };
+    const rh: any = await lagSkiltFiler({ ...base, pdf: hp, breddeMm: 1500, plate: plS, print: false, farger: fh, ordrenr: "400428" });
+    sjekk(rh.filer.some((x: any) => /Kiss\+thru 751-034G/.test(x.navn)), `oransje som lagfil (${rh.filer.map((x: any) => x.navn).join(" | ")})`);
   }
   console.log(feil ? `${feil} feil` : "alt ok"); process.exit(feil ? 1 : 0);
 })();

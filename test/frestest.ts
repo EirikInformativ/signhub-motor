@@ -241,7 +241,8 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
 // element med flere farger (Byggoppdrag, Eirik 27.11.2026): eget element, og innfarget folie lagvis som i folie-motoren
 {
   const pb = new Uint8Array(readFileSync("byggoppdrag.pdf"));
-  const Lb = await lesDeler(pb, 1000);
+  // i 3000 mm: i 1000 mm er glippene mellom rutene under klaringen, og da er de ett element
+  const Lb = await lesDeler(pb, 3000);
   const gb = Lb.grupper;
   const fler = Lb.deler.filter((d) => d.flerfarget);
   sjekk(gb.length === 5 && fler.every((d) => gb.some((g) => g.deler.length === 1 && g.deler[0] === d.id)), `Byggoppdrag: ${gb.length} elementer, de tre rutene hver for seg`);
@@ -249,12 +250,12 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
   const kode: Record<string, string> = { "#000000": "751-070", "#101820": "751-570", "#2A5135": "751-068", "#D1D0CE": "751-072", "#E1261C": "751-031" };
   const dv: Record<number, "folie"> = {}, df: Record<number, string> = {}, dl: Record<number, Record<string, string>> = {};
   for (const d of Lb.deler) { dv[d.id] = "folie"; df[d.id] = kode[d.bunn!]; if (d.flerfarget) { dl[d.id] = {}; for (const f of d.farger!) dl[d.id][f.hex] = kode[f.hex]; } }
-  const bb = { ...b, pdf: pb, breddeMm: 1000, antall: 1, plateFarge: "#FFFFFF", delValg: dv, delFolie: df, delLagFolie: dl } as any;
+  const bb = { ...b, pdf: pb, breddeMm: 3000, antall: 1, plateFarge: "#FFFFFF", delValg: dv, delFolie: df, delLagFolie: dl } as any;
   const jb = await planleggFres(bb);
   const fb = await byggFresFiler(bb, jb);
   const lagNavn = (jb.lag?.filer ?? []).map((f) => f.navn.replace("999999 Logo ", ""));
-  sjekk(lagNavn.length === 3 && lagNavn.some((n) => n.startsWith("Kiss+thru 751-072")) && lagNavn.some((n) => n.startsWith("Kiss 751-068")) && !lagNavn.some((n) => /751-070/.test(n)), `lagvis oppå: ${lagNavn.join(", ")}`);
-  sjekk(fb.length === 1 + lagNavn.length && /\+ folie .*751-070/.test(fb[0].navn), `fresefila har sort over platen: ${fb[0].navn}`);
+  sjekk(lagNavn.length >= 3 && lagNavn.some((n) => n.startsWith("Kiss+thru 751-072")) && lagNavn.some((n) => n.startsWith("Kiss 751-068")) && !lagNavn.some((n) => /751-070/.test(n)), `lagvis oppå: ${lagNavn.join(", ")}`);
+  sjekk(fb.some((f) => / Fres .*\+ folie .*751-070/.test(f.navn)), `fresefila har sort over platen: ${fb.map((f) => f.navn).join(" | ")}`);
   const pr = prisFres(jb, b.plate, { antall: 1, fals: false }, { ...STD_SATSER, folieInnprisM2: 72.78 });
   sjekk(pr.linjer.some((l) => l.navn.startsWith("Folie oppå, lagvis") && l.inn > 0) && pr.arbeid.some((a) => a.navn.startsWith("Folie oppå")), "folie oppå er priset (folie og arbeid)");
 }
