@@ -77,6 +77,9 @@ async function main() {
   // mangler: ingen pris, ingen reserveverdi
   const m1 = await prisSkilt({ type: "plate", breddeMm: 600, hoydeMm: 400, antall: 1, plate: { ...VIKU, fres_pass: null }, kilder });
   sjekk(!m1.ok && m1.utpris === 0 && m1.mangler.some((x) => /pass/.test(x)), `plate uten fresedata gir ingen pris (${m1.mangler.join(", ")})`);
+  // ingen plate valgt: én enkel beskjed (Eirik 10.12.2026)
+  const m0 = await prisSkilt({ type: "plate", breddeMm: 600, hoydeMm: 400, antall: 1, plate: null, kilder } as any);
+  sjekk(!m0.ok && m0.mangler.length === 1 && m0.mangler[0] === "Velg plate for å kalkulere", `uten plate: «${m0.mangler.join(", ")}»`);
   const m2 = await prisSkilt({ type: "plate", breddeMm: 600, hoydeMm: 400, antall: 1, plate: VIKU, kilder: { ...kilder, oppsett: { ...skiltOppsettStandard(), dgPlate1: undefined } } });
   sjekk(!m2.ok && m2.mangler.includes("skilt-oppsett: dgPlate1"), `manglende sats i oppsettet meldes (${m2.mangler.join(", ")})`);
   const m3 = await prisSkilt({ type: "utfrest", breddeMm: 600, antall: 1, plate: PVC, kilder });

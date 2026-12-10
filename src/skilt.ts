@@ -152,6 +152,9 @@ export function skiltSatser(k: SkiltKilder): { satser: FresSatser | null; mangle
 /** Platen slik fresemotoren vil ha den (mm, lengste side først). */
 export function skiltPlate(rad: any, hel = false): { plate: any; innprisM2: number; farge: string; mangler: string[] } {
   const mangler: string[] = [];
+  // ingen plate valgt: én beskjed, ikke fire tekniske (Eirik 10.12.2026)
+  if (!rad || (!rad.varenr && !rad.bredde && !rad.lengde && !rad.pris_per_m2))
+    return { plate: { kode: "", navn: "", lengde: 0, bredde: 0, pass: 0, mmPerS: 0 }, innprisM2: 0, farge: "#FFFFFF", mangler: ["Velg plate for å kalkulere"] };
   const lb = tall(rad?.levert_bredde), ll = tall(rad?.levert_lengde);
   const [a, b] = !hel && lb > 0 && ll > 0 ? [lb, ll] : [tall(rad?.bredde), tall(rad?.lengde)];
   if (!(a > 0 && b > 0)) mangler.push(`platemål på ${rad?.varenr ?? "platen"}`);
@@ -204,7 +207,7 @@ async function planleggValgt(x: SkiltBestilling): Promise<Plan | { mangler: stri
 async function planlegg2(x: SkiltBestilling, hel = false): Promise<Plan | { mangler: string[] }> {
   const { satser, mangler } = skiltSatser(x.kilder);
   const pl = skiltPlate(x.plate, hel);
-  const alle = [...mangler, ...pl.mangler];
+  const alle = pl.mangler[0] === "Velg plate for å kalkulere" ? pl.mangler : [...mangler, ...pl.mangler];
   const antall = Math.max(1, Math.round(Number(x.antall) || 1));
   if (!(x.breddeMm > 0)) alle.push("bredde");
   if (x.type === "utfrest" && !x.pdf) alle.push("logofil");
