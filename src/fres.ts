@@ -1226,7 +1226,12 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
     // (flere plater: siste plate legges uansett om med kortest lengde under, saa der holder arealet)
     // saa faerrest foliefelt: én farge samlet paa én plate er ett felt å skjære og legge (Eirik 04.12.2026)
     const felt = pl.reduce((n, P) => n + P.soner.filter((z) => z.farge !== "print").length, 0);
-    const s: [number, number, number] = [pl.length, felt, pl.length === 1 ? Math.ceil(sx) * 1e5 + sy : sx * sy];
+    // én plate: arealet som faktureres, lengden x bredden, der resten av bredden bare går på lager når den er
+    // minst restBrukMm (Eirik 10.12.2026, 400428: logoen lå på skrå, 1175 mm over hele bredden, i stedet for
+    // rett, 1500 x 430 mm med resten av bredden tilbake på lager)
+    const sone = pl[pl.length - 1].soner.filter((z) => z.farge !== "print").reduce((m, z) => Math.max(m, foliefelt(z, b.plate)[3]), 0);
+    const hoyde = Math.max(sy, sone), betalt = b.plate.bredde - hoyde >= FRES_GEO.restBrukMm ? hoyde : b.plate.bredde;
+    const s: [number, number, number] = [pl.length, felt, pl.length === 1 ? Math.ceil(sx) * betalt + sy * 1e-3 : sx * sy];
     if (!best || s[0] < best.s[0] || (s[0] === best.s[0] && (s[1] < best.s[1] || (s[1] === best.s[1] && s[2] < best.s[2])))) best = { s, pl };
   }
   // siste plate prises etter brukt lengde over hele bredden: legg den om med kortest lengde
