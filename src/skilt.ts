@@ -244,6 +244,7 @@ async function planlegg2(x: SkiltBestilling, hel = false): Promise<Plan | { mang
     const delFolie: Record<number, string> = {};
     const folieKoder: Record<string, string> = {}, foliePris: Record<string, number> = {};
     const delLagFolie: Record<number, Record<string, string>> = {};
+    const delFolieReg: Record<number, Record<string, string>> = {};
     const valgFor = (hex: string, somPl: boolean) => (x.farger ? Object.entries(x.farger).find(([h]) => h.toLowerCase() === String(hex).toLowerCase())?.[1] : undefined)
       ?? (x.standard && !somPl ? x.standard : undefined);
     const taKode = (hex: string, f: { kode: string; prisM2: number }) => {
@@ -267,6 +268,8 @@ async function planlegg2(x: SkiltBestilling, hel = false): Promise<Plan | { mang
             if (!q.v.folie?.kode) { advarsler.push(`Fargen ${q.hex} er satt til folie, men mangler fargekode. Den skjæres ut.`); kart[q.hex] = "negativt"; continue; }
             kart[q.hex] = taKode(q.hex, q.v.folie);
           }
+          // folie med regmerker (Eirik 10.12.2026): hele kartet, ogsaa bunnen; motoren velger om det faar ett oppsett
+          if (Object.values(kart).some((v) => v !== "negativt")) delFolieReg[id] = { ...kart };
           const negativt = vs.some((q: any) => q.hex !== bunn && kart[q.hex] === "negativt");
           if (negativt || kart[bunn] === "negativt" || !kart[bunn]) delValg[id] = "ingen";
           else {
@@ -293,7 +296,7 @@ async function planlegg2(x: SkiltBestilling, hel = false): Promise<Plan | { mang
       if (!somPlate && !x.print) advarsler.push("Logoen har farger som ikke er platens farge, og print er av. De delene blir platens farge.");
     }
     b = { ...felles, pdf, delValg, ...(Object.keys(delFolie).length || Object.keys(delLagFolie).length ? { delFolie, folieKoder, foliePris } : {}),
-      ...(Object.keys(delLagFolie).length ? { delLagFolie } : {}) };
+      ...(Object.keys(delLagFolie).length ? { delLagFolie } : {}), ...(Object.keys(delFolieReg).length ? { delFolieReg, folieKoder, foliePris } : {}) };
     // Fyller det som synes bare en liten del av tegneflaten, er resten baner uten fyll og strek
     // (Innovex 310562, 02.12.2026: INNOVEX lå bare som usynlige baner, bare ikonet kom med og ble 6200 mm bredt)
     let usynlig = "";

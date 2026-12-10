@@ -53,14 +53,14 @@ async function felles(b: FresBestilling, j: FresJobb): Promise<Felles> {
   const L = await lesFor(b, j.vei === "fres");
   const valg = (id: number): "print" | "folie" | "ingen" => {
     const d = j.deler.find((x) => x.id === id), o = d?.opphav ?? id;
-    if (d?.print) return "print";
+    if (d?.print) return j.folieReg ? "folie" : "print";
     const v = b.delValg?.[id] ?? b.delValg?.[o];
     return v === "folie" ? "folie" : v === "print" ? "print" : "ingen";
   };
   const pf = b.plateFarge ?? "#FFFFFF";
   const plateHex = pf === "klar" ? "#DFE9EE" : pf;
   const v = new Set(L.deler.map((d) => valg(d.id)));
-  const koder = [...new Set([...Object.values(b.delFolie ?? {}), ...Object.values(b.delLagFolie ?? {}).flatMap((m) => Object.values(m))])];
+  const koder = [...new Set([...Object.values(b.delFolie ?? {}), ...Object.values(b.delLagFolie ?? {}).flatMap((m) => Object.values(m)), ...(j.folieReg?.koder ?? [])].filter((k) => k !== "negativt"))];
   const deler: string[] = [];
   if (v.has("print")) deler.push(v.size === 1 ? `print på alle elementer (${b.foliekode ?? "3165-215"})` : `print (${b.foliekode ?? "3165-215"})`);
   if (v.has("folie")) deler.push(`innfarget folie ${koder.join(", ")}`);
@@ -182,10 +182,17 @@ function arbeid(b: FresBestilling, j: FresJobb): string[] {
     for (const [i, p] of j.plater.entries()) { const zs = (p.soner ?? []).filter((z) => z.farge !== "print"); if (!zs.length) continue;
       steg.push(`${flere ? `Plate ${i + 1}: ` : ""}${zs.map((z) => `${b.folieKoder?.[z.farge] ?? z.farge} ${Math.round(z.y1 - z.y0)} x ${Math.round(z.x1 - z.x0)} mm`).join(", ")}.`); }
   }
+  const fr = j.folieReg;
   if (pr.length) {
-    steg.push(`Print på Colorado (${b.foliekode ?? "3165-215"}).`);
     const felt = pr.some((p) => p.felt?.length);
-    steg.push(felt ? "Kiss og thru på Summa." : "Thru på Summa.");
+    if (fr) {
+      // folie med regmerker (Eirik 10.12.2026): ingen print, folien skjæres med negative regmerker
+      steg.push(`Skjær foliefilene (${fr.koder.join(", ")}) og luk dem. Regmerkene er hull i bunnfolien ${fr.bunn}.`);
+      if (fr.koder.length > 1) steg.push(`Legg fargene oppå bunnfolien med transfertape, med regmerkehullene over hullene i bunnfolien.`);
+    } else {
+      steg.push(`Print på Colorado (${b.foliekode ?? "3165-215"}).`);
+      steg.push(felt ? "Kiss og thru på Summa." : "Thru på Summa.");
+    }
     const p = pr[0];
     let tx = 0, ty = 0;
     if (p.thru) { tx = p.thru[0]; ty = p.thru[1]; }
@@ -195,10 +202,14 @@ function arbeid(b: FresBestilling, j: FresJobb): string[] {
         const pts = [[t0, u0], [t1, u0], [t1, u1], [t0, u1]].map(([x, y]) => [c * x - s2 * y + q.dx, s2 * x + c * y + q.dy]);
         tx = Math.min(...pts.map((v) => v[0])); ty = Math.min(...pts.map((v) => v[1])); }
     }
-    steg.push(`Lim printet på den stående platen med thru-kanten ${Math.round(ty)} mm fra høyre og ${Math.round(tx)} mm fra nedre platekant.`);
-    if (felt) steg.push("Trekk av det gule feltet i ett stykke.");
-    steg.push(pr.length > 1 ? "Fres platene med print, med kamera på regmerkene." : "Fres platen med print, med kamera på regmerkene.");
-    if (pr.length < j.plater.length) steg.push("Fres resten av platene (uten print og regmerker).");
+    steg.push(`Lim ${fr ? "folien" : "printet"} på den stående platen med thru-kanten ${Math.round(ty)} mm fra høyre og ${Math.round(tx)} mm fra nedre platekant.`);
+    if (fr) {
+      const pf = (b.plateFarge ?? "#FFFFFF").toLowerCase(), v = /^#[0-9a-f]{6}$/.test(pf) ? [1, 3, 5].map((i) => parseInt(pf.slice(i, i + 2), 16)) : [255, 255, 255];
+      if (Math.max(...v) > 60) steg.push(`Legg sorte regmerker (${2 * FRES_GEO.regR} mm) i regmerkehullene: fresen leser bare sorte merker.`);
+    }
+    if (felt && !fr) steg.push("Trekk av det gule feltet i ett stykke.");
+    steg.push(`${pr.length > 1 ? "Fres platene" : "Fres platen"} med ${fr ? "folie" : "print"}, med kamera på regmerkene.`);
+    if (pr.length < j.plater.length) steg.push(`Fres resten av platene (uten ${fr ? "folie" : "print"} og regmerker).`);
   } else steg.push(j.plater.length > 1 ? "Fres platene." : "Fres platen.");
   if (b.fals) steg.push("Bytt til V-fres og fres falsen (18 000 rpm).");
   if (j.plater.some((p) => p.kapp || p.kappL)) steg.push("Kapp-linjene freses til slutt. Restene av platen går tilbake på lager.");
@@ -231,7 +242,7 @@ export async function byggProduksjonsskisse(b: FresBestilling, j: FresJobb, file
   const linjer: [string, string][] = [["Materiale", `${b.plate.navn}, ${F.overflate}`]];
   if (print.length) linjer.push([print.length > 1 ? "Printfiler" : "Printfil", kort(print)]);
   if (fres.length) linjer.push([fres.length > 1 ? "Fresefiler" : "Fresefil", kort(fres)]);
-  if (lag.length) linjer.push(["Folie oppå", kort(lag)]);
+  if (lag.length) linjer.push([j.folieReg && !j.lag ? "Folie" : "Folie oppå", kort(lag)]);
   linjer.push(["Mål", `${Math.round(b.breddeMm)} x ${Math.round(F.L.hoyde)} mm`]);
   let y = 94;
   for (const [k, v] of linjer) { T(t, LM, y, k, "bold", 9); for (const l of brytLinje(t.reg, v, 8.5, RM - LM - 62)) { T(t, LM + 62, y, l, "reg", 8.5); y += 11.5; } y += 2; }

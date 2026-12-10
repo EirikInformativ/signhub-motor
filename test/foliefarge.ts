@@ -1,6 +1,7 @@
 // Innfarget folie per farge på utfreste skilt (Eirik 04.12.2026): valget farge for farge, komponentvarens pris,
 // og folien regnet på 1260-rullen som platekapp. Kjøres fra test/: npx tsx foliefarge.ts
 import { readFileSync } from "fs";
+import { inflateSync } from "zlib";
 import { lesDeler } from "../src/fres.ts";
 import { prisSkilt, lagSkiltFiler, skiltFarger, produksjonskode } from "../src/skilt.ts";
 (async () => {
@@ -21,7 +22,7 @@ import { prisSkilt, lagSkiltFiler, skiltFarger, produksjonskode } from "../src/s
   sjekk(r.filer.some((x: any) => /Fres .*\+ folie 751-070/.test(x.navn)), "fresefila nevner folien");
   // standardvalget gjelder alle farger som ikke er platens farge og ikke har eget valg
   const sd: any = await prisSkilt({ ...base, standard: { valg: "folie", folie: { kode: "751-070", prisM2: 72.78 } } });
-  sjekk(sd.ok && sd.linjer.some((l: any) => /Folie over platen 751-070/.test(l.navn)), "standard folie gir folie på ikonet");
+  sjekk(sd.ok && sd.linjer.some((l: any) => /Folie (over platen|med regmerker) 751-070/.test(l.navn)), `standard folie gir folie på ikonet (${sd.linjer.map((l: any) => l.navn).join(", ")})`);
   const sb: any = await prisSkilt({ ...base, print: false, standard: { valg: "print" } });
   sjekk(sb.ok && sb.linjer.some((l: any) => /^Print 3165/.test(l.navn)), "standard print går foran print-bryteren");
   const uk: any = await prisSkilt({ ...base, farger: { "#FFFFFF": { valg: "folie" } } });
@@ -56,7 +57,16 @@ import { prisSkilt, lagSkiltFiler, skiltFarger, produksjonskode } from "../src/s
     const fh = { "#F98E2B": { valg: "folie", folie: { varenr: "820200", kode: "751-034G", prisM2: 72.78 } }, "#253746": { valg: "ingen" } };
     const plS = { ...base.plate, navn_velger: "PVC Sort 10 mm" };
     const rh: any = await lagSkiltFiler({ ...base, pdf: hp, breddeMm: 1500, plate: plS, print: false, farger: fh, ordrenr: "400428" });
-    sjekk(rh.filer.some((x: any) => /Kiss\+thru 751-034G/.test(x.navn)), `oransje som lagfil (${rh.filer.map((x: any) => x.navn).join(" | ")})`);
+    sjekk(rh.filer.some((x: any) => /Kiss\+thru 751-034G/.test(x.navn)), `oransje som folie (${rh.filer.map((x: any) => x.navn).join(" | ")})`);
+    // folie med regmerker (Eirik 10.12.2026): ingen print, folien har negative regmerker paa samme sted som fresefila
+    sjekk(!rh.filer.some((x: any) => /Print/.test(x.navn)), "ingen printfil når alt er folie");
+    const kf = rh.filer.find((x: any) => /Kiss\+thru 751-034G/.test(x.navn));
+    const ks = new TextDecoder("latin1").decode(inflateSync(Buffer.from(kf.data.slice(kf.data.indexOf(0x78, new TextDecoder("latin1").decode(kf.data).indexOf("stream"))))));
+    sjekk(/\/CSc CS/.test(ks) && /\/CSt CS/.test(ks), "foliefila har CutContour og Through");
+    sjekk(/negativt ut/.test(kf.beskrivelse), "bunnfolien har regmerkene skåret negativt ut");
+    const ph: any = await prisSkilt({ ...base, pdf: hp, breddeMm: 1500, plate: plS, print: false, farger: fh, ordrenr: "400428" });
+    const lin = JSON.stringify(ph);
+    sjekk(/Folie med regmerker 751-034G/.test(lin) && !/Print 3165/.test(lin), "prisen har folie med regmerker, ikke print");
   }
   console.log(feil ? `${feil} feil` : "alt ok"); process.exit(feil ? 1 : 0);
 })();

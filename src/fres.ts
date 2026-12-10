@@ -77,6 +77,10 @@ export interface FresBestilling {
    *  med utskåret folie-motoren (Eirik 27.11.2026, Byggoppdrag) */
   /** per element: farge -> foliekode, eller "negativt" (skjæres ut av alle lagene under) */
   delLagFolie?: Record<number, Record<string, string>>;
+  /** per element: alle fargene (hex) -> foliekode eller "negativt", ogsaa bunnfargen. Folien skjæres med
+   *  negative regmerker og legges paa foer fresing (Eirik 10.12.2026). Gjelder bare naar elementet faar ett
+   *  oppsett med regmerker; ellers brukes delFolie og delLagFolie som foer. */
+  delFolieReg?: Record<number, Record<string, string>>;
   /** plateskilt: hele artboardet er skiltet, innholdet printes (pdf er gjort om med somPlateskilt) */
   plateskilt?: boolean;
   /** plateskilt: avrundede hjoerner, hull og bukkemerker (Eirik 27.11.2026) */
@@ -214,6 +218,9 @@ export interface FresJobb {
   sett?: { k: number; ganger: number; rest: number; plater: number; filer: number };
   /** fargene oppå elementer med flere farger og innfarget folie: skåret i utskåret folie-motoren, lagt paa etter fresingen */
   lag?: { ark: { kode: string; breddeMm: number; lengdeMm: number }[]; stk: number; farger: number; filer: { navn: string; data: Uint8Array }[] };
+  /** folie med regmerker (Eirik 10.12.2026): printgruppen skjæres i folie i stedet for aa printes. kart: farge
+   *  (hex) -> foliekode eller "negativt"; bunn: koden som dekker hele feltet. */
+  folieReg?: { kart: Record<string, string>; bunn: string; koder: string[] };
   /** elementer som er delt fordi det var billigere enn aa legge dem helt (Eirik 27.11.2026) */
   skjot?: { del: number; stykker: number; kuttMm: number[]; sparerKr: number }[];
   /** plateskilt: fres, Summa (kniv) eller hel plate (Eirik 27.11.2026) */
@@ -943,6 +950,38 @@ function delLange(L: Lest, plate: FresPlate, medPrint: boolean): { L: Lest; skjo
 }
 
 export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
+  // folie med regmerker (Eirik 10.12.2026): elementer med flere farger i folie legges ut som en printgruppe med
+  // regmerker, og folien skjæres med negative regmerker og legges paa foer fresing. Bare naar alt faar ett
+  // oppsett og ingenting annet printes; ellers lagvis etter fresingen som foer.
+  if (b.delFolieReg && b.delValg && Object.keys(b.delFolieReg).length) {
+    const ids = Object.keys(b.delFolieReg).map(Number);
+    const annenPrint = Object.entries(b.delValg).some(([id, v]) => v === "print" && !ids.includes(+id));
+    let grunn = annenPrint ? "andre elementer printes" : "";
+    if (!annenPrint) {
+      const dv: Record<number, "print" | "folie" | "ingen"> = { ...b.delValg }; for (const id of ids) dv[id] = "print";
+      const dlf = Object.fromEntries(Object.entries(b.delLagFolie ?? {}).filter(([id]) => !ids.includes(+id)));
+      const bR: FresBestilling = { ...b, delValg: dv, delLagFolie: Object.keys(dlf).length ? dlf : undefined };
+      const jR = await planleggFresUtenLag(bR);
+      if (jR.modus === "gruppe" && jR.gruppe && jR.thru && !jR.sett && !jR.skjot) {
+        const kart: Record<string, string> = {};
+        for (const id of ids) Object.assign(kart, b.delFolieReg[id]);
+        // bunnen: koden som ligger under alt (ytterkanten), ellers den med stoerst flate
+        const bunnHex = ids.map((id) => jR.deler.find((d) => d.id === id)?.bunn?.toUpperCase()).find((h) => h && kart[h] && kart[h] !== "negativt");
+        const koder = [...new Set(Object.values(kart).filter((v) => v !== "negativt"))];
+        const bunn = bunnHex ? kart[bunnHex] : koder[0];
+        if (bunn) {
+          const lag = bR.delLagFolie ? await lagvis(bR, jR) : null;
+          return { ...jR, folieReg: { kart, bunn, koder: [bunn, ...koder.filter((k) => k !== bunn)] },
+            advarsler: [...jR.advarsler, ...(lag?.advarsler ?? [])], ...(lag ? { lag: lag.lag } : {}) };
+        }
+      }
+      grunn = "elementene ikke får ett oppsett med regmerker";
+    }
+    const j0 = await planleggFresUtenLag(b);
+    const lag0 = await lagvis(b, j0);
+    const adv0 = [...j0.advarsler, `Folien skjæres lagvis og legges på etter fresingen, fordi ${grunn}.`, ...(lag0?.advarsler ?? [])];
+    return { ...j0, advarsler: adv0, ...(lag0 ? { lag: lag0.lag } : {}) };
+  }
   const j = await planleggFresUtenLag(b);
   const lag = await lagvis(b, j);
   if (!lag) return j;

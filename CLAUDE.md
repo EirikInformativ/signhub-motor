@@ -916,6 +916,18 @@ noe (over 1 mm²), ellers står geometrien urørt. `skilt.ts` leser delene i fer
 elementnumrene er de samme som fresemotorens (Hardanger: i 1000 mm var HM og penselstrøket ett element, i
 1500 mm to, og valget per farge traff feil). `test/foliefarge.ts` vokter dette.
 
+**Folie med regmerker** (Eirik 10.12.2026, 400428 Hardanger Målarmeister). Et element med flere farger i
+innfarget folie legges ut som en printgruppe med regmerker, men printes ikke: `planleggFres` setter elementene
+til print når `delFolieReg` er satt, og `byggFolieReg` i `src/frespdf.ts` lager én skjærefil per foliekode
+(`Kiss+thru <kode>`), med feltet (thru-rektangelet) i Through. Bunnfolien dekker hele feltet, med regmerkene
+skåret negativt ut på samme sted som i fresefila (fresen leser bare 6 mm sorte merker: på sort plate synes
+platen, på hvit plate legger produksjonen sorte merker i hullene, og skissen sier fra), og med fargene som skal
+være platens farge skåret ut. Fargene oppå skjæres som sine former, med regmerkehullene, og legges på bunnfolien
+med hullene over hverandre. Farge som går ut over fresebanen er utfallende (2 mm); grensene inne i elementet er
+eksakte. Folien legges på før fresing. Prises som folie per kode på feltet (1260-rullen som platekapp), ingen
+print. Gjelder bare når alt får ett oppsett og ingenting annet printes; ellers lagvis etter fresingen som før,
+med advarsel. `test/foliefarge.ts` vokter dette.
+
 **Kappet plate er standard, hel plate når det trengs** (Eirik 02.12.2026: «de bør kappes i 2 for å være
 mer håndterbare med mindre det gir vesentlig prisøkning»). `levert_bredde/levert_lengde` på komponentvaren
 er den kappede platen, `bredde/lengde` den hele. `planleggValgt` i `src/skilt.ts` legger ut på kappet plate,

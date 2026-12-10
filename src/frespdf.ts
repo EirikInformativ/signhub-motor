@@ -16,8 +16,8 @@ import {
 } from "pdf-lib";
 import { separasjon } from "./skjaereform.ts";
 import { byggKorrektur, byggProduksjonsskisse, feltTekst } from "./fresskisse.ts";
-import { FRES_GEO, plateSignatur, type FresBestilling, type FresJobb } from "./fres.ts";
-import { bbox, buffer, diff, roter, type Pt } from "./fresgeo.ts";
+import { FRES_GEO, lesDeler, plateSignatur, type FresBestilling, type FresJobb } from "./fres.ts";
+import { arealMp, bbox, buffer, diff, rekt, roter, sirkel, snitt, union, type Pt } from "./fresgeo.ts";
 import type { MultiPoly } from "./pdfbaner.ts";
 const ClipperLib: any = (clipperModul as any).default ?? clipperModul;
 
@@ -317,6 +317,81 @@ export async function byggPrintfil(b: FresBestilling, j: FresJobb, plateNr: numb
   return ryddOgLagre(doc);
 }
 
+/**
+ * Folie med regmerker (Eirik 10.12.2026): printgruppen skjæres i innfarget folie i stedet for aa printes. Én
+ * skjærefil per foliekode, alle med feltet (thru-rektangelet) i Through. Bunnfolien dekker hele feltet, med
+ * regmerkene skåret negativt ut (fresen leser bare 6 mm sorte merker: paa sort plate synes platen, paa hvit
+ * plate legges sorte merker i hullene), og med fargene som skal vaere platens farge skåret ut. Fargene oppå
+ * skjæres som sine former og legges paa bunnfolien med regmerkehullene over hverandre. Farge som gaar ut over
+ * fresebanen er utfallende; grensene inne i elementene er eksakte. Folien legges paa foer fresing.
+ */
+export async function byggFolieReg(b: FresBestilling, j: FresJobb, plateNr: number, samlet = false): Promise<{ kode: string; data: Uint8Array; m2: number }[]> {
+  const fr = j.folieReg!, p = j.plater[plateNr];
+  const [tx0, ty0, tx1, ty1] = j.thru!;
+  const E = j.gruppe!;
+  const L = await lesDeler(b.pdf, b.breddeMm);
+  const nokkel = (l: { hex: string; hvit: boolean }) => (l.hvit ? "#FFFFFF" : String(l.hex).toUpperCase());
+  const iE = L.lag.map((l: any) => ({ hex: nokkel(l), flate: snitt(l.flate, E) })).filter((l: any) => l.flate.length);
+  // utfallende bare ut over fresebanen. Fresebanen er forenklet og lukket, saa den ligger ikke eksakt paa
+  // fargegrensene: det som stikker ut mellom dem er tynne flak, og de tas bort med en aapning paa 0,3 mm
+  const aapne = (X: any) => { try { return X.length ? buffer(buffer(X, -0.3), 0.3) : X; } catch { return X; } };
+  const ut = (X: any) => (X.length ? union(X, aapne(diff(buffer(X, FRES_GEO.bleed), E))) : X);
+  const N = union(...iE.filter((l: any) => fr.kart[l.hex] === "negativt").map((l: any) => l.flate));
+  const felt = rekt(tx0, ty0, tx1, ty1);
+  const hull = union(...j.merkerLokalt.map(([x, y]) => sirkel(x, y, FRES_GEO.regR)));
+  const hexAv = (kode: string) => Object.keys(fr.kart).find((h) => fr.kart[h] === kode) ?? "#808080";
+  const ut2: { kode: string; data: Uint8Array; m2: number }[] = [];
+  let alle = "";   // samlet: hele feltet slik det blir, til produksjonsskissen
+  for (const kode of fr.koder) {
+    const bunn = kode === fr.bunn;
+    const form = bunn
+      ? diff(felt, ut(N), hull, p.felt ?? [])
+      : snitt(ut(union(...iE.filter((l: any) => fr.kart[l.hex] === kode).map((l: any) => l.flate))), felt);
+    if (!form.length || arealMp(form) < 1) continue;
+    const h = 0.125, W = (tx1 - tx0) * PT + 2 * h, H = (ty1 - ty0) * PT + 2 * h;
+    const mmCm = `${f(PT)} 0 0 ${f(PT)} ${f(-tx0 * PT + h)} ${f(-ty0 * PT + h)} cm`;
+    const hx = hexAv(kode), rgb = [1, 3, 5].map((i) => parseInt(hx.slice(i, i + 2), 16) / 255);
+    const lw = f(0.25 / PT);
+    let s = `/OC /Lprint BDC\nq ${mmCm}\n${rgb.map(f).join(" ")} rg\n${ringOps(form)}f*\nQ\nEMC\n`;
+    alle += `q ${mmCm}\n${rgb.map(f).join(" ")} rg\n${ringOps(form)}f*\nQ\n`;
+    if (samlet) continue;
+    // skjærelinjene: bunnfolien er feltet, saa bare hullene skjæres; fargene oppå skjæres langs formen, og
+    // regmerkene skjæres ogsaa der, saa de kan legges med hullene over hullene i bunnfolien
+    const kiss = bunn ? form.flatMap((pg) => pg.slice(1).map((r) => [[r]] as any)) : [...form.map((pg) => [pg] as any)];
+    s += `/OC /Lkiss BDC\nq ${mmCm}\n/CSc CS 1 SCN ${lw} w 1 j 1 J\n`;
+    for (const k of kiss) s += ringOps(k) + "S\n";
+    if (!bunn) s += j.merkerLokalt.map(([x, y]) => sirkelOps(x, y, FRES_GEO.regR)).join("") + "S\n";
+    s += `Q\nEMC\n/OC /Lthru BDC\nq ${mmCm}\n/CSt CS 1 SCN ${lw} w 0 j\n${f(tx0)} ${f(ty0)} ${f(tx1 - tx0)} ${f(ty1 - ty0)} re S\nQ\nEMC\n`;
+    // paa rullen: korteste side paa tvers
+    let PW = W, PH = H;
+    if (W > H) { const r = dreiSide(s, W, H, 90); s = r.s; PW = r.W; PH = r.H; }
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([PW, PH]).node;
+    const [ocKiss, ocThru, ocPrint] = ["Kiss-cut", "Thru-cut", "Design"].map((n) => ocg(doc, n));
+    const res = doc.context.obj({});
+    res.set(PDFName.of("ColorSpace"), doc.context.obj({}));
+    const cs = res.lookup(PDFName.of("ColorSpace")) as PDFDict;
+    cs.set(PDFName.of("CSt"), separasjon(doc, "Through", [1, 0, 0, 0]));
+    cs.set(PDFName.of("CSc"), separasjon(doc, "CutContour", [0, 1, 0, 0]));
+    const pr = doc.context.obj({}) as PDFDict;
+    pr.set(PDFName.of("Lprint"), ocPrint); pr.set(PDFName.of("Lkiss"), ocKiss); pr.set(PDFName.of("Lthru"), ocThru);
+    res.set(PDFName.of("Properties"), pr);
+    page.set(PDFName.of("Resources"), res);
+    page.set(PDFName.of("Contents"), doc.context.register(doc.context.flateStream(latin1(s))));
+    settOCProperties(doc, [ocKiss, ocThru, ocPrint]);
+    doc.setTitle(`${b.ordrenr} ${b.produkt ?? "Logo"} | Kiss+thru | ${kode}`);
+    doc.setProducer("SignHub fresemotor");
+    ut2.push({ kode, data: await doc.save({ useObjectStreams: false }), m2: ((tx1 - tx0) * (ty1 - ty0)) / 1e6 });
+  }
+  if (samlet) {
+    const h = 0.125, doc = await PDFDocument.create();
+    const page = doc.addPage([(tx1 - tx0) * PT + 2 * h, (ty1 - ty0) * PT + 2 * h]).node;
+    page.set(PDFName.of("Contents"), doc.context.register(doc.context.flateStream(latin1(alle))));
+    return [{ kode: "samlet", data: await doc.save({ useObjectStreams: false }), m2: 0 }];
+  }
+  return ut2;
+}
+
 async function ryddOgLagre(doc: PDFDocument): Promise<Uint8Array> {
   const ny = await PDFDocument.create();
   const [side] = await ny.copyPages(doc, [0]);
@@ -404,6 +479,13 @@ export async function byggFresFiler(b: FresBestilling, j: FresJobb): Promise<Fre
     const prosess = p.felt?.length ? "Print+kiss+thru" : "Print+thru";
     const del = printGr.length > 1 ? ` del ${n + 1} av ${printGr.length}` : "";
     const [tx0, ty0, tx1, ty1] = j.modus === "plateprint" ? p.thru! : j.thru!;
+    if (j.folieReg && j.modus === "gruppe") {
+      for (const x of await byggFolieReg(b, j, i))
+        filer.push({ navn: `${navn} Kiss+thru ${x.kode}${del} ${g.length} stk 100%.pdf`, data: x.data,
+          beskrivelse: `${x.kode === j.folieReg.bunn ? "Bunnfolie over feltet, regmerkene skåret negativt ut" : "Folie oppå bunnfolien, legges med regmerkehullene over hverandre"}, ${(tx1 - tx0).toFixed(0)} x ${(ty1 - ty0).toFixed(0)} mm. Legges på før fresing` });
+      try { printSider.set(i, (await byggFolieReg(b, j, i, true))[0].data); } catch { /* skissen viser fresebanene */ }
+      continue;
+    }
     const pdata = await byggPrintfil(b, j, i); printSider.set(i, await byggPrintfil(b, j, i, undefined, false));
     filer.push({ navn: `${navn} ${prosess} ${folie}${del} ${g.length} stk 100%.pdf`, data: pdata,
       beskrivelse: `Print ${(tx1 - tx0).toFixed(0)} x ${(ty1 - ty0).toFixed(0)} mm` });
@@ -414,7 +496,8 @@ export async function byggFresFiler(b: FresBestilling, j: FresJobb): Promise<Fre
   for (const [n, g] of grupper.entries()) {
     const del = grupper.length > 1 ? ` del ${n + 1} av ${grupper.length}` : "";
     const p = j.plater[g[0]];
-    const koder = [...new Set((p.soner ?? []).map((z) => b.folieKoder?.[z.farge] ?? (z.farge.toUpperCase() === "#FFFFFF" ? (b.folieKodeSarg ?? "751-010") : z.farge)))];
+    const koder = [...new Set([...(p.soner ?? []).filter((z) => z.farge !== "print").map((z) => b.folieKoder?.[z.farge] ?? (z.farge.toUpperCase() === "#FFFFFF" ? (b.folieKodeSarg ?? "751-010") : z.farge)),
+      ...(j.folieReg && p.merker.length ? j.folieReg.koder : [])])];
     const folieTekst = koder.length ? ` + folie ${koder.join(" og ")}` : "";
     filer.push({ navn: `${navn} Fres ${plate}${folieTekst}${del} ${g.length} stk 100%.pdf`, data: await byggFresefil(j, g[0], b.plate.navn, !!b.fals),
       beskrivelse: `${p.plasseringer.length} elementer, ${p.brukt[0].toFixed(0)} x ${p.brukt[1].toFixed(0)} mm av platen` +

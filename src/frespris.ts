@@ -197,7 +197,16 @@ function prisFresRaa(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser, opt: Opt
     if (pl.kappL && rest > 0.0005) linjer.push({ navn: `Plate${tag}, resten av bredden`, detalj: `${L} x ${p.bredde - Hb} mm, kappes av og går på lager`, mengde: `${rest.toFixed(3)} m²`, inn: 0, ut: 0, type: "material" });
     else if (rest > 0.0005) linjer.push({ navn: `Plate${tag}, resten av bredden`, detalj: `${L} x ${p.bredde - Hb} mm`, mengde: `${rest.toFixed(3)} m²`, inn: rest * s.plateInnprisM2, ut: rest * s.plateInnprisM2 * (1 + s.paaslagRest), type: "material" });
   });
-  if (t.printM2 > 0 && !opt.utenPrint) linjer.push(...printLinjer(t, s));
+  if (j.folieReg && j.thru) {
+    // folie med regmerker (Eirik 10.12.2026): feltet skjæres i hver foliekode i stedet for aa printes, og prises
+    // som platekapp paa 1260-rullen: feltets lengde x hele rullbredden, med mindre resten er brukbar (500 mm)
+    const [a, c] = [j.thru[2] - j.thru[0], j.thru[3] - j.thru[1]].sort((x, y) => x - y);
+    const tvers = 1260 - a >= 500 ? a : 1260, m2 = (c * tvers) / 1e6;
+    for (const kode of j.folieReg.koder) {
+      const pk = valg.foliePris?.[kode], pris = pk ?? s.folieInnprisM2;
+      linjer.push({ navn: `Folie med regmerker ${kode}`, detalj: pris > 0 ? `${pris} kr/m² innpris, feltet ${Math.round(a)} x ${Math.round(c)} mm${tvers === 1260 ? " på hele 1260-rullen" : ""}` : "MANGLER innpris for folien", mengde: `${m2.toFixed(3)} m²`, inn: m2 * pris, ut: m2 * pris * (1 + s.paaslagFolie), type: "material" });
+    }
+  } else if (t.printM2 > 0 && !opt.utenPrint) linjer.push(...printLinjer(t, s));
   for (const [farge, m2f] of Object.entries(t.folieM2PerFarge ?? {}) as [string, number][]) {
     if (m2f <= 0) continue;
     const kode = valg.folieKoder?.[farge] ?? farge;
@@ -285,7 +294,8 @@ function prisFresMaskin(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser, opt: 
   ];
   if (j.skiltForm?.bukk) arbeid.push({ navn: `Bukking (${j.skiltForm.bukk.antall} x ${valg.antall} stk)`, min: (s.bukkMinPerBukk ?? 5) * j.skiltForm.bukk.antall * valg.antall });
   if (j.lag) arbeid.push({ navn: `Folie oppå, lagvis (${j.lag.ark.length} filer, ${j.lag.stk} stk x ${j.lag.farger} farger)`, min: (s.lagOppstartMin ?? 10) * j.lag.ark.length + (s.lagMinPerStk ?? 3) * j.lag.stk * j.lag.farger });
-  const applM2 = t.printM2 + t.folieM2;
+  if (j.folieReg) arbeid.push({ navn: `Folie med regmerker (${j.folieReg.koder.length} filer): skjæring, luking og legging`, min: (s.lagOppstartMin ?? 10) * j.folieReg.koder.length + (s.lagMinPerStk ?? 3) * j.folieReg.koder.length });
+  const applM2 = t.printM2 * (j.folieReg ? j.folieReg.koder.length : 1) + t.folieM2;
   if (applM2 > 0) arbeid.splice(2, 0, { navn: `Applisering folie (${applM2.toFixed(2)} m²)`, min: s.appliseringOppstartMin + s.appliseringMinPerM2 * applM2 });
   const lopendeMin = arbeid.reduce((a, b) => a + b.min, 0);
   const arbeidMin = lopendeMin + bolkMin;
