@@ -90,6 +90,30 @@ function sikker(pcKall: () => any, type: number, subj: MultiPoly[], clip: MultiP
     return clipperOp(type, subj, clip);
   }
 }
+/**
+ * polygon-clipping med clipper-lib som reserve, med samme grensesnitt (Byggoppdrag i 6200 mm, 11.12.2026:
+ * «Unable to find segment ... in SweepLine tree» to ganger på rad i den lagvise oppbyggingen, og jobben
+ * stoppet). Svaret er polygon-clippings eget så lenge det går; bare når det kaster brukes clipper-lib.
+ */
+const somMulti = (g: any): MultiPoly => (g && g.length && typeof g[0]?.[0]?.[0] === "number" ? [g] : g ?? []);
+function reserve(navn: string, e: any, fn: () => MultiPoly): MultiPoly {
+  if ((globalThis as any).console) console.warn(`polygon-clipping ${navn} feilet, bruker clipper-lib:`, String(e?.message ?? e).slice(0, 120));
+  return fn();
+}
+export const pcRobust = {
+  union(...g: any[]): any {
+    try { return pc.union(...g); } catch (e) { return reserve("union", e, () => clipperOp(CLIP.union, g.map(somMulti), [])); }
+  },
+  intersection(a: any, ...b: any[]): any {
+    try { return pc.intersection(a, ...b); } catch (e) {
+      return reserve("intersection", e, () => b.reduce((acc: MultiPoly, x: any) => clipperOp(CLIP.snitt, [acc], [somMulti(x)]), somMulti(a)));
+    }
+  },
+  difference(a: any, ...b: any[]): any {
+    try { return pc.difference(a, ...b); } catch (e) { return reserve("difference", e, () => clipperOp(CLIP.diff, [somMulti(a)], b.map(somMulti))); }
+  },
+  xor(...g: any[]): any { return pc.xor(...g); },
+};
 export function union(...mps: MultiPoly[]): MultiPoly {
   const ikkeTom = mps.filter((m) => m && m.length);
   if (!ikkeTom.length) return [];

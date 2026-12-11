@@ -16,7 +16,10 @@ import { PDFDocument } from "pdf-lib";
 import { konvekstSkall, offsetRinger } from "./ramme.ts";
 import { cmykTilRgb, tilHex } from "./pdfbaner.ts";
 import * as pcModul from "polygon-clipping";
-const pc: any = (pcModul as any).default ?? pcModul;
+import { pcRobust } from "./fresgeo.ts";
+// polygon-clipping med clipper-lib som reserve når den kaster (se pcRobust i fresgeo.ts)
+const pc: any = pcRobust;
+void pcModul;
 import { byggProduksjonsfil, STD_GEO, MM } from "./produksjonsfil.ts";
 import type { ArkValg } from "./produksjonsfil.ts";
 import type { Geo, Motiv } from "./produksjonsfil.ts";

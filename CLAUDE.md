@@ -557,6 +557,12 @@ med, så den sender tom `element`-streng og lar kallstedet sette navnet på:
 `medNavn()` i `src/motor.ts` og et tilsvarende kast i `src/bilmotor.ts`.
 Regel 13 i `prompt-claude-code-martine.md`.
 
+**polygon-clipping har clipper-lib som reserve** (11.12.2026, Byggoppdrag i 6200 mm: «Unable to find
+segment ... in SweepLine tree» også etter opprydding, og jobben stoppet på den skjøtte B-ruta). `pc` i
+`src/motor.ts` og `src/pdfbaner.ts` er `pcRobust` fra `src/fresgeo.ts`: svaret er polygon-clippings eget så
+lenge det går, og bare når det kaster gjøres samme operasjon med clipper-lib. `kuttTrygt` står som vakt
+utenpå. `test/frestest.ts` vokter Byggoppdrag i 6200 mm.
+
 **Feilsignatur:** en feilmelding i appen som nevner `SweepLine tree`,
 `segment #` eller et annet internt begrep fra et bibliotek.
 

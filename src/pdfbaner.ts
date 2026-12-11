@@ -12,9 +12,12 @@
 import { PDFDocument, PDFName, PDFDict, PDFArray, PDFRawStream, decodePDFRawStream } from "pdf-lib";
 import * as clipperModul from "clipper-lib";
 import * as pcModul from "polygon-clipping";
+import { pcRobust } from "./fresgeo.ts";
 const ClipperLib: any = (clipperModul as any).default ?? clipperModul;
 // polygon-clipping er CommonJS. Ta hoyde for begge mater den kan komme inn pa.
-const pc: any = (pcModul as any).default ?? pcModul;
+// polygon-clipping med clipper-lib som reserve når den kaster (se pcRobust i fresgeo.ts)
+const pc: any = pcRobust;
+void pcModul;
 
 export type Ring = [number, number][];
 export type Poly = Ring[];

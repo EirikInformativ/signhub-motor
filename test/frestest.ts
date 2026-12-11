@@ -258,6 +258,14 @@ sjekk(!!ned && Math.abs((prU.tall.baner + prU.tall.kappBaner) * 10 / 60 - parseF
   sjekk(fb.some((f) => / Fres .*\+ folie .*751-070/.test(f.navn)), `fresefila har sort over platen: ${fb.map((f) => f.navn).join(" | ")}`);
   const pr = prisFres(jb, b.plate, { antall: 1, fals: false }, { ...STD_SATSER, folieInnprisM2: 72.78 });
   sjekk(pr.linjer.some((l) => l.navn.startsWith("Folie oppå, lagvis") && l.inn > 0) && pr.arbeid.some((a) => a.navn.startsWith("Folie oppå")), "folie oppå er priset (folie og arbeid)");
+  // 6200 mm (11.12.2026): polygon-clipping mistet tellingen på den skjøtte B-ruta to ganger, og jobben stoppet.
+  // Nå tar clipper-lib over når polygon-clipping kaster (pcRobust).
+  const L6 = await lesDeler(pb, 6200); const dv6: any = {}, df6: any = {}, dl6: any = {};
+  for (const d of L6.deler) { dv6[d.id] = "folie"; df6[d.id] = kode[d.bunn!]; if (d.flerfarget) { dl6[d.id] = {}; for (const f of d.farger!) dl6[d.id][f.hex] = kode[f.hex]; } }
+  let ok6 = true, m6 = "";
+  try { const j6 = await planleggFres({ ...b, pdf: pb, breddeMm: 6200, antall: 1, plateFarge: "#FFFFFF", delValg: dv6, delFolie: df6, delLagFolie: dl6 } as any); ok6 = (j6.lag?.filer.length ?? 0) >= 2; m6 = (j6.lag?.filer ?? []).map((f) => f.navn.replace("999999 Logo ", "")).join(", "); }
+  catch (e: any) { ok6 = false; m6 = String(e.message).slice(0, 100); }
+  sjekk(ok6, `Byggoppdrag 6200 mm stopper ikke: ${m6}`);
 }
 // korrektur og produksjonsskisse i filpakken (Eirik 27.11.2026)
 {
