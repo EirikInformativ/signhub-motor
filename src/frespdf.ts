@@ -326,6 +326,15 @@ export async function byggPrintfil(b: FresBestilling, j: FresJobb, plateNr: numb
  * skjæres som sine former og legges paa bunnfolien med regmerkehullene over hverandre. Farge som gaar ut over
  * fresebanen er utfallende; grensene inne i elementene er eksakte. Folien legges paa foer fresing.
  */
+/** fjerner ringer under 1 mm² (nullbrede rester fra clipping); polygon uten ytterring faller bort */
+function rensRinger(mp: Pt[][][]): Pt[][][] {
+  const a = (r: Pt[]) => Math.abs(r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
+  return mp.filter((pg) => pg.length && a(pg[0]) >= 1).map((pg) => [pg[0], ...pg.slice(1).filter((r) => a(r) >= 1)]);
+}
+
+/** folie smalere enn dette mellom to flater i platens farge skjæres ikke (Eirik 11.12.2026) */
+export const TYNN_FOLIE_MM = 1;
+
 export async function byggFolieReg(b: FresBestilling, j: FresJobb, plateNr: number, samlet = false): Promise<{ kode: string; data: Uint8Array; m2: number }[]> {
   const fr = j.folieReg!, p = j.plater[plateNr];
   const [tx0, ty0, tx1, ty1] = j.thru!;
@@ -337,7 +346,19 @@ export async function byggFolieReg(b: FresBestilling, j: FresJobb, plateNr: numb
   // fargegrensene: det som stikker ut mellom dem er tynne flak, og de tas bort med en aapning paa 0,3 mm
   const aapne = (X: any) => { try { return X.length ? buffer(buffer(X, -0.3), 0.3) : X; } catch { return X; } };
   const ut = (X: any) => (X.length ? union(X, aapne(diff(buffer(X, FRES_GEO.bleed), E))) : X);
-  const N = union(...iE.filter((l: any) => fr.kart[l.hex] === "negativt").map((l: any) => l.flate));
+  // platens farge lukkes 0,5 mm (Eirik 11.12.2026, 400428: «hva er alle disse jævla tynne elementene»): folie
+  // smalere enn 1 mm mellom to flater i platens farge er tegnefeil (oransje glipper rundt skaftet), og ingen
+  // kniv kan luke den. Bare innenfor fresebanen; grensen er absolutt, aldri relativ til størrelsen.
+  const N0 = union(...iE.filter((l: any) => fr.kart[l.hex] === "negativt").map((l: any) => l.flate));
+  let N = N0;
+  try { if (N0.length) N = union(N0, snitt(buffer(buffer(N0, TYNN_FOLIE_MM / 2), -TYNN_FOLIE_MM / 2), E)); } catch { /* som tegnet */ }
+  // hull i elementet freses ut, saa folien der er kapp. Ligger hullet i platens farge (hullet i penselskaftet),
+  // skjæres det ut sammen med den, ellers ble det en ring og en skive som bare er ekstra luking
+  try {
+    const hullE = E.flatMap((pg) => pg.slice(1).map((r) => [r] as Pt[][]));
+    const inn = hullE.filter((H) => { const band = diff(buffer([H], 2), [H]); const a = arealMp(band); return a > 0 && arealMp(snitt(band, N)) > 0.5 * a; });
+    if (inn.length) N = union(N, ...inn);
+  } catch { /* som tegnet */ }
   const felt = rekt(tx0, ty0, tx1, ty1);
   const hull = union(...j.merkerLokalt.map(([x, y]) => sirkel(x, y, FRES_GEO.regR)));
   const hexAv = (kode: string) => Object.keys(fr.kart).find((h) => fr.kart[h] === kode) ?? "#808080";
@@ -345,9 +366,11 @@ export async function byggFolieReg(b: FresBestilling, j: FresJobb, plateNr: numb
   let alle = "";   // samlet: hele feltet slik det blir, til produksjonsskissen
   for (const kode of fr.koder) {
     const bunn = kode === fr.bunn;
-    const form = bunn
+    const form0 = bunn
       ? diff(felt, ut(N), hull, p.felt ?? [])
       : snitt(ut(union(...iE.filter((l: any) => fr.kart[l.hex] === kode).map((l: any) => l.flate))), felt);
+    // nullbrede ringer fra unionen (langs skaftet paa 400428) skjæres ellers som tynne streker
+    const form = rensRinger(form0);
     if (!form.length || arealMp(form) < 1) continue;
     /**
      * Arket er som en vanlig utskåret logo (Eirik 11.12.2026: «det må jo være thru cut og reg marks utenfor

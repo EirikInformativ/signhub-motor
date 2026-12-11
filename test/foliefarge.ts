@@ -63,6 +63,11 @@ import { prisSkilt, lagSkiltFiler, skiltFarger, produksjonskode } from "../src/s
     const kf = rh.filer.find((x: any) => /Kiss\+thru 751-034G/.test(x.navn));
     const ks = new TextDecoder("latin1").decode(inflateSync(Buffer.from(kf.data.slice(kf.data.indexOf(0x78, new TextDecoder("latin1").decode(kf.data).indexOf("stream"))))));
     sjekk(/\/CSc CS/.test(ks) && /\/CSt CS/.test(ks), "foliefila har CutContour og Through");
+    // Eirik 11.12.2026: ingen nullbrede ringer langs skaftet, og hullet i skaftet skjæres ut med HM
+    const kissDel = ks.slice(ks.indexOf("/CSc CS"), ks.indexOf("/CSt CS"));
+    const nKiss = (kissDel.match(/ m\n/g) ?? []).length;
+    sjekk(nKiss < 40, `få kisslinjer i foliefila (${nKiss})`);
+    sjekk(/Regmark/.test(new TextDecoder("latin1").decode(kf.data)), "foliefila har Summa-regmarks");
     sjekk(/negativt ut/.test(kf.beskrivelse), "bunnfolien har regmerkene skåret negativt ut");
     const ph: any = await prisSkilt({ ...base, pdf: hp, breddeMm: 1500, plate: plS, print: false, farger: fh, ordrenr: "400428" });
     const lin = JSON.stringify(ph);
