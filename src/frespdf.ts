@@ -15,6 +15,7 @@ import {
   PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFString, decodePDFRawStream,
 } from "pdf-lib";
 import { separasjon } from "./skjaereform.ts";
+import { STD_GEO } from "./produksjonsfil.ts";
 import { byggKorrektur, byggProduksjonsskisse, feltTekst } from "./fresskisse.ts";
 import { FRES_GEO, lesDeler, plateSignatur, type FresBestilling, type FresJobb } from "./fres.ts";
 import { arealMp, bbox, buffer, diff, rekt, roter, sirkel, snitt, union, type Pt } from "./fresgeo.ts";
@@ -348,37 +349,58 @@ export async function byggFolieReg(b: FresBestilling, j: FresJobb, plateNr: numb
       ? diff(felt, ut(N), hull, p.felt ?? [])
       : snitt(ut(union(...iE.filter((l: any) => fr.kart[l.hex] === kode).map((l: any) => l.flate))), felt);
     if (!form.length || arealMp(form) < 1) continue;
-    const h = 0.125, W = (tx1 - tx0) * PT + 2 * h, H = (ty1 - ty0) * PT + 2 * h;
-    const mmCm = `${f(PT)} 0 0 ${f(PT)} ${f(-tx0 * PT + h)} ${f(-ty0 * PT + h)} cm`;
+    /**
+     * Arket er som en vanlig utskåret logo (Eirik 11.12.2026: «det må jo være thru cut og reg marks utenfor
+     * som en vanlig utskjært logo også»): feltet er elementet og skjæres med kiss (bunnfolien langs kanten og
+     * hullene, fargene oppå langs formen), thru-cut går STD_GEO.bleed utenfor feltet med kiss-boks rundt, og
+     * Summa-regmarks står i en kolonne på hver side av rullen, med samme mål som i produksjonsfil.ts.
+     */
+    const G = STD_GEO, tvers = (tx1 - tx0) > (ty1 - ty0) ? "y" : "x";   // aksen paa tvers av rullen (lokalt)
+    const [rx0, ry0, rx1, ry1] = [tx0 - G.bleed, ty0 - G.bleed, tx1 + G.bleed, ty1 + G.bleed];
+    const kolAvst = G.regClear + G.regmarkKiss + G.regmarkD / 2;          // fra thru til regmark-senter
+    const kant = G.kissInset + G.regClear + (G.regmarkD + 2 * G.regmarkKiss) + G.regClear;   // thru til arkkant, paa tvers
+    const ende = G.kissInset + G.regClear + G.regmarkKiss + G.regmarkD / 2; // thru til arkkant, paa langs
+    const [ax0, ay0, ax1, ay1] = tvers === "x" ? [rx0 - kant, ry0 - ende, rx1 + kant, ry1 + ende] : [rx0 - ende, ry0 - kant, rx1 + ende, ry1 + kant];
+    const h = 0.125, W = (ax1 - ax0) * PT + 2 * h, H = (ay1 - ay0) * PT + 2 * h;
+    const mmCm = `${f(PT)} 0 0 ${f(PT)} ${f(-ax0 * PT + h)} ${f(-ay0 * PT + h)} cm`;
+    // regmarks langs rullen, hver regTarget, i to kolonner (som pakk.ts)
+    const [l0, l1] = tvers === "x" ? [ry0, ry1] : [rx0, rx1];
+    const n = Math.max(1, Math.round((l1 - l0) / G.regTarget));
+    const langs = Array.from({ length: n + 1 }, (_, i) => l0 + (i * (l1 - l0)) / n);
+    const kol = tvers === "x" ? [rx0 - kolAvst, rx1 + kolAvst] : [ry0 - kolAvst, ry1 + kolAvst];
+    const reg: [number, number][] = kol.flatMap((k) => langs.map((v) => (tvers === "x" ? [k, v] : [v, k]) as [number, number]));
+    const bw = G.regmarkD / 2 + G.regmarkKiss;
+    const regBoks = kol.map((k) => (tvers === "x" ? [k - bw, l0 - bw, k + bw, l1 + bw] : [l0 - bw, k - bw, l1 + bw, k + bw]));
+    const re = ([a, b2, c, d]: number[]) => `${f(a)} ${f(b2)} ${f(c - a)} ${f(d - b2)} re S\n`;
     const hx = hexAv(kode), rgb = [1, 3, 5].map((i) => parseInt(hx.slice(i, i + 2), 16) / 255);
     const lw = f(0.25 / PT);
     let s = `/OC /Lprint BDC\nq ${mmCm}\n${rgb.map(f).join(" ")} rg\n${ringOps(form)}f*\nQ\nEMC\n`;
-    alle += `q ${mmCm}\n${rgb.map(f).join(" ")} rg\n${ringOps(form)}f*\nQ\n`;
+    alle += `q ${f(PT)} 0 0 ${f(PT)} ${f(-tx0 * PT + h)} ${f(-ty0 * PT + h)} cm\n${rgb.map(f).join(" ")} rg\n${ringOps(form)}f*\nQ\n`;
     if (samlet) continue;
-    // skjærelinjene: bunnfolien er feltet, saa bare hullene skjæres; fargene oppå skjæres langs formen, og
-    // regmerkene skjæres ogsaa der, saa de kan legges med hullene over hullene i bunnfolien
-    const kiss = bunn ? form.flatMap((pg) => pg.slice(1).map((r) => [[r]] as any)) : [...form.map((pg) => [pg] as any)];
-    s += `/OC /Lkiss BDC\nq ${mmCm}\n/CSc CS 1 SCN ${lw} w 1 j 1 J\n`;
-    for (const k of kiss) s += ringOps(k) + "S\n";
+    // kiss: bunnfolien langs feltet og hullene; fargene oppå langs formen og regmerkene (til innpassing)
+    s += `/OC /Lkiss BDC\nq ${mmCm}\n/CSc CS 1 SCN ${lw} w 1 j 1 J\n${ringOps(form)}S\n`;
     if (!bunn) s += j.merkerLokalt.map(([x, y]) => sirkelOps(x, y, FRES_GEO.regR)).join("") + "S\n";
-    s += `Q\nEMC\n/OC /Lthru BDC\nq ${mmCm}\n/CSt CS 1 SCN ${lw} w 0 j\n${f(tx0)} ${f(ty0)} ${f(tx1 - tx0)} ${f(ty1 - ty0)} re S\nQ\nEMC\n`;
+    s += re([rx0 - G.boksKiss, ry0 - G.boksKiss, rx1 + G.boksKiss, ry1 + G.boksKiss]);
+    for (const r of regBoks) s += re(r);
+    s += `Q\nEMC\n/OC /Lthru BDC\nq ${mmCm}\n/CSt CS 1 SCN ${lw} w 0 j\n${re([rx0, ry0, rx1, ry1])}Q\nEMC\n`;
+    s += `/OC /Lreg BDC\nq ${mmCm}\n0 0 0 1 k\n${reg.map(([x, y]) => sirkelOps(x, y, G.regmarkD / 2)).join("")}f\nQ\nEMC\n`;
     // paa rullen: korteste side paa tvers
     let PW = W, PH = H;
     if (W > H) { const r = dreiSide(s, W, H, 90); s = r.s; PW = r.W; PH = r.H; }
     const doc = await PDFDocument.create();
     const page = doc.addPage([PW, PH]).node;
-    const [ocKiss, ocThru, ocPrint] = ["Kiss-cut", "Thru-cut", "Design"].map((n) => ocg(doc, n));
+    const [ocKiss, ocThru, ocPrint, ocReg] = ["Kiss-cut", "Thru-cut", "Design", "Regmark"].map((n) => ocg(doc, n));
     const res = doc.context.obj({});
     res.set(PDFName.of("ColorSpace"), doc.context.obj({}));
     const cs = res.lookup(PDFName.of("ColorSpace")) as PDFDict;
     cs.set(PDFName.of("CSt"), separasjon(doc, "Through", [1, 0, 0, 0]));
     cs.set(PDFName.of("CSc"), separasjon(doc, "CutContour", [0, 1, 0, 0]));
     const pr = doc.context.obj({}) as PDFDict;
-    pr.set(PDFName.of("Lprint"), ocPrint); pr.set(PDFName.of("Lkiss"), ocKiss); pr.set(PDFName.of("Lthru"), ocThru);
+    pr.set(PDFName.of("Lprint"), ocPrint); pr.set(PDFName.of("Lkiss"), ocKiss); pr.set(PDFName.of("Lthru"), ocThru); pr.set(PDFName.of("Lreg"), ocReg);
     res.set(PDFName.of("Properties"), pr);
     page.set(PDFName.of("Resources"), res);
     page.set(PDFName.of("Contents"), doc.context.register(doc.context.flateStream(latin1(s))));
-    settOCProperties(doc, [ocKiss, ocThru, ocPrint]);
+    settOCProperties(doc, [ocReg, ocKiss, ocThru, ocPrint]);
     doc.setTitle(`${b.ordrenr} ${b.produkt ?? "Logo"} | Kiss+thru | ${kode}`);
     doc.setProducer("SignHub fresemotor");
     ut2.push({ kode, data: await doc.save({ useObjectStreams: false }), m2: ((tx1 - tx0) * (ty1 - ty0)) / 1e6 });

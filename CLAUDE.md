@@ -924,7 +924,9 @@ skåret negativt ut på samme sted som i fresefila (fresen leser bare 6 mm sorte
 platen, på hvit plate legger produksjonen sorte merker i hullene, og skissen sier fra), og med fargene som skal
 være platens farge skåret ut. Fargene oppå skjæres som sine former, med regmerkehullene, og legges på bunnfolien
 med hullene over hverandre. Farge som går ut over fresebanen er utfallende (2 mm); grensene inne i elementet er
-eksakte. Folien legges på før fresing. Prises som folie per kode på feltet (1260-rullen som platekapp), ingen
+eksakte. Arket er som en vanlig utskåret logo (Eirik 11.12.2026): feltet skjæres med kiss, thru-cut
+`STD_GEO.bleed` utenfor med kiss-boks, og Summa-regmarks i en kolonne på hver side av rullen (målene fra
+`pakk.ts`). Folien legges på før fresing. Prises som folie per kode på feltet (1260-rullen som platekapp), ingen
 print. Gjelder bare når alt får ett oppsett og ingenting annet printes; ellers lagvis etter fresingen som før,
 med advarsel. `test/foliefarge.ts` vokter dette.
 

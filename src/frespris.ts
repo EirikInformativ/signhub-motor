@@ -200,7 +200,9 @@ function prisFresRaa(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser, opt: Opt
   if (j.folieReg && j.thru) {
     // folie med regmerker (Eirik 10.12.2026): feltet skjæres i hver foliekode i stedet for aa printes, og prises
     // som platekapp paa 1260-rullen: feltets lengde x hele rullbredden, med mindre resten er brukbar (500 mm)
-    const [a, c] = [j.thru[2] - j.thru[0], j.thru[3] - j.thru[1]].sort((x, y) => x - y);
+    // arket er feltet med thru (5 mm) og regmark-kolonner (25 mm) paa tvers og 15 mm i endene, som byggFolieReg
+    const [a0, c0] = [j.thru[2] - j.thru[0], j.thru[3] - j.thru[1]].sort((x, y) => x - y);
+    const a = a0 + 2 * (5 + 25), c = c0 + 2 * (5 + 15);
     const tvers = 1260 - a >= 500 ? a : 1260, m2 = (c * tvers) / 1e6;
     for (const kode of j.folieReg.koder) {
       const pk = valg.foliePris?.[kode], pris = pk ?? s.folieInnprisM2;
