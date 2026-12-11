@@ -81,6 +81,8 @@ export interface FresBestilling {
    *  negative regmerker og legges paa foer fresing (Eirik 10.12.2026). Gjelder bare naar elementet faar ett
    *  oppsett med regmerker; ellers brukes delFolie og delLagFolie som foer. */
   delFolieReg?: Record<number, Record<string, string>>;
+  /** internt: alle printede elementer i ett oppsett selv om de er flere grupper (folie med regmerker) */
+  enGruppe?: boolean;
   /** plateskilt: hele artboardet er skiltet, innholdet printes (pdf er gjort om med somPlateskilt) */
   plateskilt?: boolean;
   /** plateskilt: avrundede hjoerner, hull og bukkemerker (Eirik 27.11.2026) */
@@ -954,19 +956,25 @@ export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
   // regmerker, og folien skjæres med negative regmerker og legges paa foer fresing. Bare naar alt faar ett
   // oppsett og ingenting annet printes; ellers lagvis etter fresingen som foer.
   if (b.delFolieReg && b.delValg && Object.keys(b.delFolieReg).length) {
-    const ids = Object.keys(b.delFolieReg).map(Number);
+    const regIds = Object.keys(b.delFolieReg).map(Number);
+    // alt i en farge i samme fil (Eirik 11.12.2026): elementer i én farge med en kode som også er i
+    // folien med regmerker, går inn i samme oppsett i stedet for å få sitt eget felt
+    const regKoder = new Set(regIds.flatMap((id) => Object.values(b.delFolieReg![id])).filter((v) => v !== "negativt"));
+    const enfarge = Object.entries(b.delFolie ?? {}).filter(([id, k]) => !regIds.includes(+id) && b.delValg?.[+id] === "folie" && regKoder.has(k)).map(([id]) => +id);
+    const ids = [...regIds, ...enfarge];
     const annenPrint = Object.entries(b.delValg).some(([id, v]) => v === "print" && !ids.includes(+id));
     let grunn = annenPrint ? "andre elementer printes" : "";
     if (!annenPrint) {
       const dv: Record<number, "print" | "folie" | "ingen"> = { ...b.delValg }; for (const id of ids) dv[id] = "print";
       const dlf = Object.fromEntries(Object.entries(b.delLagFolie ?? {}).filter(([id]) => !ids.includes(+id)));
-      const bR: FresBestilling = { ...b, delValg: dv, delLagFolie: Object.keys(dlf).length ? dlf : undefined };
+      const bR: FresBestilling = { ...b, enGruppe: true, delValg: dv, delLagFolie: Object.keys(dlf).length ? dlf : undefined };
       const jR = await planleggFresUtenLag(bR);
       if (jR.modus === "gruppe" && jR.gruppe && jR.thru && !jR.sett && !jR.skjot) {
         const kart: Record<string, string> = {};
-        for (const id of ids) Object.assign(kart, b.delFolieReg[id]);
+        for (const id of regIds) Object.assign(kart, b.delFolieReg[id]);
+        for (const id of enfarge) { const d = jR.deler.find((x) => x.id === id || x.opphav === id); const h = d?.farge?.toUpperCase(); if (h && !kart[h]) kart[h] = b.delFolie![id]; }
         // bunnen: koden som ligger under alt (ytterkanten), ellers den med stoerst flate
-        const bunnHex = ids.map((id) => jR.deler.find((d) => d.id === id)?.bunn?.toUpperCase()).find((h) => h && kart[h] && kart[h] !== "negativt");
+        const bunnHex = regIds.map((id) => jR.deler.find((d) => d.id === id)?.bunn?.toUpperCase()).find((h) => h && kart[h] && kart[h] !== "negativt");
         const koder = [...new Set(Object.values(kart).filter((v) => v !== "negativt"))];
         const bunn = bunnHex ? kart[bunnHex] : koder[0];
         if (bunn) {
@@ -1144,7 +1152,7 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
       // flere eksemplarer: alle printede elementer paa en plate i ett printoppsett med fem regmerker,
       // ikke fem regmerker per logo (Eirik 27.11.2026)
       const flere = (b.antall ?? 1) > 1 || !!b.flereStk;
-      if (gr.length > 1 || !passer || flere) {
+      if ((gr.length > 1 && !b.enGruppe) || !passer || flere) {
         modus = "plateprint";
       }
       void plass;

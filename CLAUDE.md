@@ -929,7 +929,9 @@ med hullene over hverandre. Farge som går ut over fresebanen er utfallende (2 m
 eksakte. Arket er som en vanlig utskåret logo (Eirik 11.12.2026): feltet skjæres med kiss, thru-cut
 `STD_GEO.bleed` utenfor med kiss-boks, og Summa-regmarks i en kolonne på hver side av rullen (målene fra
 `pakk.ts`). Folien legges på før fresing. Prises som folie per kode på feltet (1260-rullen som platekapp), ingen
-print. Gjelder bare når alt får ett oppsett og ingenting annet printes; ellers lagvis etter fresingen som før,
+print. Alt i én farge i samme fil (Eirik 11.12.2026): elementer i én farge med en kode som også er i folien med
+regmerker (Målarmeister på 400428), går inn i samme oppsett (`enGruppe`) i stedet for å få sitt eget felt.
+Gjelder bare når alt får ett oppsett og ingenting annet printes; ellers lagvis etter fresingen som før,
 med advarsel. `test/foliefarge.ts` vokter dette.
 
 **Kappet plate er standard, hel plate når det trengs** (Eirik 02.12.2026: «de bør kappes i 2 for å være

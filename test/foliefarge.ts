@@ -66,12 +66,14 @@ import { prisSkilt, lagSkiltFiler, skiltFarger, produksjonskode } from "../src/s
     // Eirik 11.12.2026: ingen nullbrede ringer langs skaftet, og hullet i skaftet skjæres ut med HM
     const kissDel = ks.slice(ks.indexOf("/CSc CS"), ks.indexOf("/CSt CS"));
     const nKiss = (kissDel.match(/ m\n/g) ?? []).length;
-    sjekk(nKiss < 40, `få kisslinjer i foliefila (${nKiss})`);
+    sjekk(nKiss < 100, `få kisslinjer (HM, Målarmeister og flekkene) i foliefila (${nKiss})`);
     sjekk(/Regmark/.test(new TextDecoder("latin1").decode(kf.data)), "foliefila har Summa-regmarks");
     sjekk(/negativt ut/.test(kf.beskrivelse), "bunnfolien har regmerkene skåret negativt ut");
     const ph: any = await prisSkilt({ ...base, pdf: hp, breddeMm: 1500, plate: plS, print: false, farger: fh, ordrenr: "400428" });
     const lin = JSON.stringify(ph);
     sjekk(/Folie med regmerker 751-034G/.test(lin) && !/Print 3165/.test(lin), "prisen har folie med regmerker, ikke print");
+    // alt i en farge i samme fil (Eirik 11.12.2026): Målarmeister i samme foliefil som HM, ikke et eget felt
+    sjekk(!/Folie over platen 751-034G/.test(lin) && rh.filer.filter((x: any) => /751-034G/.test(x.navn) && !/ Fres /.test(x.navn)).length === 1, "oransje i én fil, ingen egne felt");
   }
   console.log(feil ? `${feil} feil` : "alt ok"); process.exit(feil ? 1 : 0);
 })();
