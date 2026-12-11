@@ -939,7 +939,10 @@ print. Alt i én farge i samme fil (Eirik 11.12.2026): elementer i én farge med
 regmerker (Målarmeister på 400428), går inn i samme oppsett (`enGruppe`) i stedet for å få sitt eget felt.
 Bunnfolien dekker bare elementene med flere farger (`fler`); elementer i én farge som er tatt inn
 dekkes av sin egen kode, med punsene fylt (de freses ut), aldri av bunnfolien under (Byggoppdrag: de grå
-bokstavene i 010 fikk ellers sort under seg). Flere stk (11.12.2026): plateprint gir ett folieoppsett per
+bokstavene i 010 fikk ellers sort under seg). Innmaten i bokstavene skjæres ut selv om den freses ut, så
+folien ser ut som logoen (Eirik 11.12.2026: «innmaten i bokstavene er borte»); bare hull under
+`SMAA_HULL_MM2` dekkes. Det som ligger helt inne i et element uten farge (innmat fresen har lukket) er
+platens farge og skjæres ut; kiler ved fresebanen og ringen langs kanten teller ikke. Flere stk (11.12.2026): plateprint gir ett folieoppsett per
 plate i platens ramme, fargene flyttet dit hvert element ligger.
 Gjelder bare når alt får ett oppsett og ingenting annet printes; ellers lagvis etter fresingen som før,
 med advarsel. `test/foliefarge.ts` vokter dette.

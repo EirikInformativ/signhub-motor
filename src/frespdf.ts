@@ -332,6 +332,9 @@ function rensRinger(mp: Pt[][][]): Pt[][][] {
   return mp.filter((pg) => pg.length && a(pg[0]) >= 1).map((pg) => [pg[0], ...pg.slice(1).filter((r) => a(r) >= 1)]);
 }
 
+/** hull i et element i én farge som er mindre enn dette, dekkes av folien (de freses ut uansett) */
+export const SMAA_HULL_MM2 = 100;
+
 /** folie rundt regmerkehullet, så fresen ser et sort merke i folien */
 export const REG_LAPP_MM = 7;
 
@@ -377,8 +380,19 @@ export async function byggFolieReg(b: FresBestilling, j: FresJobb, plateNr: numb
   // smalere enn 1 mm mellom to flater i platens farge er tegnefeil (oransje glipper rundt skaftet), og ingen
   // kniv kan luke den. Bare innenfor fresebanen; grensen er absolutt, aldri relativ til størrelsen.
   const N0 = union(...iE.filter((l: any) => fr.kart[l.hex] === "negativt").map((l: any) => l.flate));
-  let N = N0;
-  try { if (N0.length) N = union(N0, snitt(buffer(buffer(N0, TYNN_FOLIE_MM / 2), -TYNN_FOLIE_MM / 2), E)); } catch { /* som tegnet */ }
+  // det som ligger innenfor fresebanen uten farge er platens farge (innmaten i a-en i «Målarmeister», 11.12.2026:
+  // fresen lukker hull smalere enn 8 mm, så elementet har ikke hullet, men fargen har det). Biter tynnere enn
+  // 1 mm er bare avstanden mellom fresebanen og fargens kant og teller ikke
+  let tom: MultiPoly = [];
+  // Bare det som ligger helt inne i elementet teller: det som når fresebanen (en ring langs kanten, kilene i
+  // hjørnene av et utfrest hull) er avstanden mellom fresebanen og fargen, og folien går over det.
+  try {
+    const t = diff(E, union(...iE.map((l) => l.flate)));
+    const utenfor = diff(buffer(E, 1), E);
+    tom = t.filter((pg) => arealMp([pg]) > 1 && arealMp(snitt(buffer([pg], 0.3), utenfor)) < 0.01);
+  } catch { /* som tegnet */ }
+  let N = tom.length ? union(N0, snitt(tom, E)) : N0;
+  try { if (N.length) N = union(N, snitt(buffer(buffer(N, TYNN_FOLIE_MM / 2), -TYNN_FOLIE_MM / 2), E)); } catch { /* som tegnet */ }
   // hull i elementet freses ut, saa folien der er kapp. Ligger hullet i platens farge (hullet i penselskaftet),
   // skjæres det ut sammen med den, ellers ble det en ring og en skive som bare er ekstra luking
   try {
@@ -395,7 +409,12 @@ export async function byggFolieReg(b: FresBestilling, j: FresJobb, plateNr: numb
   const hel = (mp: MultiPoly) => union(...mp.map((pg) => [pg[0]] as Pt[][]));
   const Ehel = hel(Efler);
   // elementer i én farge: folien i sin egen kode over hele elementet, hullene (punsene) fylt, de freses ut
-  const enHel = (kode: string) => { const g = enFarge.filter((x) => x.kode === kode).map((x) => hel(x.geo)); return g.length ? buffer(union(...g), FRES_GEO.bleed) : []; };
+  // Hullene i bokstavene (innmaten) skjæres ut, så folien ser ut som logoen (Eirik 11.12.2026: «innmaten i
+  // bokstavene er borte»), selv om de freses ut. Bare småhull under SMAA_HULL_MM2 dekkes.
+  const enHel = (kode: string) => {
+    const g = enFarge.filter((x) => x.kode === kode).map((x) => x.geo.map((pg) => [pg[0], ...pg.slice(1).filter((r) => arealMp([[r]]) >= SMAA_HULL_MM2)]) as MultiPoly);
+    return g.length ? buffer(union(...g), FRES_GEO.bleed) : [];
+  };
   const lapp = FRES_GEO.regR + REG_LAPP_MM;
   const lapper = union(...merker.map(([x, y]) => rekt(x - lapp, y - lapp, x + lapp, y + lapp)));
   const hexAv = (kode: string) => Object.keys(fr.kart).find((h) => fr.kart[h] === kode) ?? "#808080";
@@ -405,7 +424,7 @@ export async function byggFolieReg(b: FresBestilling, j: FresJobb, plateNr: numb
     const bunn = kode === fr.bunn;
     const form0 = bunn
       ? diff(snitt(union(buffer(Ehel, FRES_GEO.bleed), ut(union(...iE.filter((l: any) => fr.kart[l.hex] === kode).map((l: any) => l.flate))), enHel(kode), lapper), felt), ut(N), hull, p.felt ?? [])
-      : snitt(union(ut(union(...iE.filter((l: any) => fr.kart[l.hex] === kode).map((l: any) => l.flate))), enHel(kode)), felt);
+      : diff(snitt(union(ut(union(...iE.filter((l: any) => fr.kart[l.hex] === kode).map((l: any) => l.flate))), enHel(kode)), felt), ut(N));
     // nullbrede ringer fra unionen (langs skaftet paa 400428) skjæres ellers som tynne streker
     const form = rensRinger(form0);
     if (!form.length || arealMp(form) < 1) continue;
