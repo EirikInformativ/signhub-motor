@@ -332,6 +332,9 @@ function rensRinger(mp: Pt[][][]): Pt[][][] {
   return mp.filter((pg) => pg.length && a(pg[0]) >= 1).map((pg) => [pg[0], ...pg.slice(1).filter((r) => a(r) >= 1)]);
 }
 
+/** folie rundt regmerkehullet, så fresen ser et sort merke i folien */
+export const REG_LAPP_MM = 7;
+
 /** folie smalere enn dette mellom to flater i platens farge skjæres ikke (Eirik 11.12.2026) */
 export const TYNN_FOLIE_MM = 1;
 
@@ -361,13 +364,20 @@ export async function byggFolieReg(b: FresBestilling, j: FresJobb, plateNr: numb
   } catch { /* som tegnet */ }
   const felt = rekt(tx0, ty0, tx1, ty1);
   const hull = union(...j.merkerLokalt.map(([x, y]) => sirkel(x, y, FRES_GEO.regR)));
+  // bunnfolien dekker bare elementene (med utfallende) og en lapp rundt hvert regmerke, ikke hele feltet
+  // (Eirik 11.12.2026: «feltet trenger jo ikke dekke mer enn det dette gjør»). Lappen trengs: uten folie rundt
+  // hullet ser fresen bare platen, og da finnes ikke merket.
+  // hullene i elementet freses ut og er kapp: folien går over dem, så de ikke må lukes
+  const Ehel = union(...E.map((pg) => [pg[0]] as Pt[][]));
+  const lapp = FRES_GEO.regR + REG_LAPP_MM;
+  const lapper = union(...j.merkerLokalt.map(([x, y]) => rekt(x - lapp, y - lapp, x + lapp, y + lapp)));
   const hexAv = (kode: string) => Object.keys(fr.kart).find((h) => fr.kart[h] === kode) ?? "#808080";
   const ut2: { kode: string; data: Uint8Array; m2: number }[] = [];
   let alle = "";   // samlet: hele feltet slik det blir, til produksjonsskissen
   for (const kode of fr.koder) {
     const bunn = kode === fr.bunn;
     const form0 = bunn
-      ? diff(felt, ut(N), hull, p.felt ?? [])
+      ? diff(snitt(union(buffer(Ehel, FRES_GEO.bleed), lapper), felt), ut(N), hull, p.felt ?? [])
       : snitt(ut(union(...iE.filter((l: any) => fr.kart[l.hex] === kode).map((l: any) => l.flate))), felt);
     // nullbrede ringer fra unionen (langs skaftet paa 400428) skjæres ellers som tynne streker
     const form = rensRinger(form0);

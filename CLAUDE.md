@@ -919,7 +919,9 @@ elementnumrene er de samme som fresemotorens (Hardanger: i 1000 mm var HM og pen
 **Folie med regmerker** (Eirik 10.12.2026, 400428 Hardanger Målarmeister). Et element med flere farger i
 innfarget folie legges ut som en printgruppe med regmerker, men printes ikke: `planleggFres` setter elementene
 til print når `delFolieReg` er satt, og `byggFolieReg` i `src/frespdf.ts` lager én skjærefil per foliekode
-(`Kiss+thru <kode>`), med feltet (thru-rektangelet) i Through. Bunnfolien dekker hele feltet, med regmerkene
+(`Kiss+thru <kode>`), med feltet (thru-rektangelet) i Through. Bunnfolien dekker elementene (hullene i elementet fylt, de freses ut
+uansett) med 2 mm utfallende, og en lapp (`REG_LAPP_MM`) rundt hvert regmerke, ikke hele feltet (Eirik
+11.12.2026: «feltet trenger jo ikke dekke mer enn det dette gjør»), med regmerkene
 skåret negativt ut på samme sted som i fresefila (fresen leser bare 6 mm sorte merker: på sort plate synes
 platen, på hvit plate legger produksjonen sorte merker i hullene, og skissen sier fra), og med fargene som skal
 være platens farge skåret ut. Fargene oppå skjæres som sine former, med regmerkehullene, og legges på bunnfolien

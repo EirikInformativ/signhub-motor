@@ -202,7 +202,11 @@ function arbeid(b: FresBestilling, j: FresJobb): string[] {
         const pts = [[t0, u0], [t1, u0], [t1, u1], [t0, u1]].map(([x, y]) => [c * x - s2 * y + q.dx, s2 * x + c * y + q.dy]);
         tx = Math.min(...pts.map((v) => v[0])); ty = Math.min(...pts.map((v) => v[1])); }
     }
-    steg.push(`Lim ${fr ? "folien" : "printet"} på den stående platen med thru-kanten ${Math.round(ty)} mm fra høyre og ${Math.round(tx)} mm fra nedre platekant.`);
+    // folien følger formen og har ingen rett kant å måle fra: montøren treffer på midten av regmerkehullet
+    const m0 = fr && p.merker.length ? p.merker.reduce((a, b2) => (b2[0] + b2[1] < a[0] + a[1] ? b2 : a)) : null;
+    steg.push(m0
+      ? `Lim folien på den stående platen med midten av regmerkehullet nede til høyre ${Math.round(m0[1])} mm fra høyre og ${Math.round(m0[0])} mm fra nedre platekant.`
+      : `Lim ${fr ? "folien" : "printet"} på den stående platen med thru-kanten ${Math.round(ty)} mm fra høyre og ${Math.round(tx)} mm fra nedre platekant.`);
     if (fr) {
       const pf = (b.plateFarge ?? "#FFFFFF").toLowerCase(), v = /^#[0-9a-f]{6}$/.test(pf) ? [1, 3, 5].map((i) => parseInt(pf.slice(i, i + 2), 16)) : [255, 255, 255];
       if (Math.max(...v) > 60) steg.push(`Legg sorte regmerker (${2 * FRES_GEO.regR} mm) i regmerkehullene: fresen leser bare sorte merker.`);
