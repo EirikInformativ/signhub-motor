@@ -222,7 +222,7 @@ export interface FresJobb {
   lag?: { ark: { kode: string; breddeMm: number; lengdeMm: number }[]; stk: number; farger: number; filer: { navn: string; data: Uint8Array }[] };
   /** folie med regmerker (Eirik 10.12.2026): printgruppen skjæres i folie i stedet for aa printes. kart: farge
    *  (hex) -> foliekode eller "negativt"; bunn: koden som dekker hele feltet. */
-  folieReg?: { kart: Record<string, string>; bunn: string; koder: string[] };
+  folieReg?: { kart: Record<string, string>; bunn: string; koder: string[]; fler?: number[] };
   /** elementer som er delt fordi det var billigere enn aa legge dem helt (Eirik 27.11.2026) */
   skjot?: { del: number; stykker: number; kuttMm: number[]; sparerKr: number }[];
   /** plateskilt: fres, Summa (kniv) eller hel plate (Eirik 27.11.2026) */
@@ -969,7 +969,10 @@ export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
       const dlf = Object.fromEntries(Object.entries(b.delLagFolie ?? {}).filter(([id]) => !ids.includes(+id)));
       const bR: FresBestilling = { ...b, enGruppe: true, delValg: dv, delLagFolie: Object.keys(dlf).length ? dlf : undefined };
       const jR = await planleggFresUtenLag(bR);
-      if (jR.modus === "gruppe" && jR.gruppe && jR.thru && !jR.sett && !jR.skjot) {
+      // én logo (gruppe) eller flere stk (plateprint, ett folieoppsett per plate, 11.12.2026)
+      const enLogo = jR.modus === "gruppe" && !!jR.gruppe && !!jR.thru && !jR.sett;
+      const flereStk = jR.modus === "plateprint" && jR.plater.some((p) => p.merker.length) && jR.plater.every((p) => !p.merker.length || !!p.thru);
+      if ((enLogo || flereStk) && !jR.skjot) {
         const kart: Record<string, string> = {};
         for (const id of regIds) Object.assign(kart, b.delFolieReg[id]);
         for (const id of enfarge) { const d = jR.deler.find((x) => x.id === id || x.opphav === id); const h = d?.farge?.toUpperCase(); if (h && !kart[h]) kart[h] = b.delFolie![id]; }
@@ -979,7 +982,7 @@ export async function planleggFres(b: FresBestilling): Promise<FresJobb> {
         const bunn = bunnHex ? kart[bunnHex] : koder[0];
         if (bunn) {
           const lag = bR.delLagFolie ? await lagvis(bR, jR) : null;
-          return { ...jR, folieReg: { kart, bunn, koder: [bunn, ...koder.filter((k) => k !== bunn)] },
+          return { ...jR, folieReg: { kart, bunn, koder: [bunn, ...koder.filter((k) => k !== bunn)], fler: regIds },
             advarsler: [...jR.advarsler, ...(lag?.advarsler ?? [])], ...(lag ? { lag: lag.lag } : {}) };
         }
       }

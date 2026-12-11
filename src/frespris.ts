@@ -197,16 +197,20 @@ function prisFresRaa(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser, opt: Opt
     if (pl.kappL && rest > 0.0005) linjer.push({ navn: `Plate${tag}, resten av bredden`, detalj: `${L} x ${p.bredde - Hb} mm, kappes av og går på lager`, mengde: `${rest.toFixed(3)} m²`, inn: 0, ut: 0, type: "material" });
     else if (rest > 0.0005) linjer.push({ navn: `Plate${tag}, resten av bredden`, detalj: `${L} x ${p.bredde - Hb} mm`, mengde: `${rest.toFixed(3)} m²`, inn: rest * s.plateInnprisM2, ut: rest * s.plateInnprisM2 * (1 + s.paaslagRest), type: "material" });
   });
-  if (j.folieReg && j.thru) {
+  const regFelt = !j.folieReg ? [] : j.modus === "plateprint" ? j.plater.filter((p) => p.merker.length && p.thru).map((p) => p.thru!) : j.thru ? [j.thru] : [];
+  if (j.folieReg && regFelt.length) {
     // folie med regmerker (Eirik 10.12.2026): feltet skjæres i hver foliekode i stedet for aa printes, og prises
     // som platekapp paa 1260-rullen: feltets lengde x hele rullbredden, med mindre resten er brukbar (500 mm)
-    // arket er feltet med thru (5 mm) og regmark-kolonner (25 mm) paa tvers og 15 mm i endene, som byggFolieReg
-    const [a0, c0] = [j.thru[2] - j.thru[0], j.thru[3] - j.thru[1]].sort((x, y) => x - y);
-    const a = a0 + 2 * (5 + 25), c = c0 + 2 * (5 + 15);
-    const tvers = 1260 - a >= 500 ? a : 1260, m2 = (c * tvers) / 1e6;
+    // arket er feltet med thru (5 mm) og regmark-kolonner (25 mm) paa tvers og 15 mm i endene, som byggFolieReg.
+    // Flere stk: ett ark per plate med folie (11.12.2026)
+    let m2 = 0, a = 0, c = 0, tvers = 0;
+    for (const t of regFelt) {
+      const [a0, c0] = [t[2] - t[0], t[3] - t[1]].sort((x, y) => x - y);
+      a = a0 + 2 * (5 + 25); c = c0 + 2 * (5 + 15); tvers = 1260 - a >= 500 ? a : 1260; m2 += (c * tvers) / 1e6;
+    }
     for (const kode of j.folieReg.koder) {
       const pk = valg.foliePris?.[kode], pris = pk ?? s.folieInnprisM2;
-      linjer.push({ navn: `Folie med regmerker ${kode}`, detalj: pris > 0 ? `${pris} kr/m² innpris, feltet ${Math.round(a)} x ${Math.round(c)} mm${tvers === 1260 ? " på hele 1260-rullen" : ""}` : "MANGLER innpris for folien", mengde: `${m2.toFixed(3)} m²`, inn: m2 * pris, ut: m2 * pris * (1 + s.paaslagFolie), type: "material" });
+      linjer.push({ navn: `Folie med regmerker ${kode}`, detalj: pris > 0 ? `${pris} kr/m² innpris, ${regFelt.length > 1 ? `${regFelt.length} ark, ` : ""}arket ${Math.round(a)} x ${Math.round(c)} mm${tvers === 1260 ? " på hele 1260-rullen" : ""}` : "MANGLER innpris for folien", mengde: `${m2.toFixed(3)} m²`, inn: m2 * pris, ut: m2 * pris * (1 + s.paaslagFolie), type: "material" });
     }
   } else if (t.printM2 > 0 && !opt.utenPrint) linjer.push(...printLinjer(t, s));
   for (const [farge, m2f] of Object.entries(t.folieM2PerFarge ?? {}) as [string, number][]) {

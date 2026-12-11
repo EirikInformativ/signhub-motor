@@ -18,7 +18,7 @@ import { separasjon } from "./skjaereform.ts";
 import { STD_GEO } from "./produksjonsfil.ts";
 import { byggKorrektur, byggProduksjonsskisse, feltTekst } from "./fresskisse.ts";
 import { FRES_GEO, lesDeler, plateSignatur, type FresBestilling, type FresJobb } from "./fres.ts";
-import { arealMp, bbox, buffer, diff, rekt, roter, sirkel, snitt, union, type Pt } from "./fresgeo.ts";
+import { arealMp, bbox, buffer, diff, flytt, rekt, roter, sirkel, snitt, union, type Pt } from "./fresgeo.ts";
 import type { MultiPoly } from "./pdfbaner.ts";
 const ClipperLib: any = (clipperModul as any).default ?? clipperModul;
 
@@ -340,11 +340,35 @@ export const TYNN_FOLIE_MM = 1;
 
 export async function byggFolieReg(b: FresBestilling, j: FresJobb, plateNr: number, samlet = false): Promise<{ kode: string; data: Uint8Array; m2: number }[]> {
   const fr = j.folieReg!, p = j.plater[plateNr];
-  const [tx0, ty0, tx1, ty1] = j.thru!;
-  const E = j.gruppe!;
+  // én logo: printgruppens lokale ramme. Flere stk (plateprint, 11.12.2026): platens ramme, med fargene flyttet
+  // dit hvert element ligger, og regmerkene og feltet til platen
+  const plateprint = j.modus === "plateprint";
+  const [tx0, ty0, tx1, ty1] = plateprint ? p.thru! : j.thru!;
+  const merker = plateprint ? p.merker : j.merkerLokalt;
   const L = await lesDeler(b.pdf, b.breddeMm);
   const nokkel = (l: { hex: string; hvit: boolean }) => (l.hvit ? "#FFFFFF" : String(l.hex).toUpperCase());
-  const iE = L.lag.map((l: any) => ({ hex: nokkel(l), flate: snitt(l.flate, E) })).filter((l: any) => l.flate.length);
+  let E: MultiPoly, iE: { hex: string; flate: MultiPoly }[];
+  // elementene med flere farger: bunnfolien dekker dem hele. Elementer i én farge som er tatt inn i oppsettet
+  // (Byggoppdrag: de grå bokstavene i 010) dekkes bare av sin egen folie, aldri av bunnfolien under
+  const erFler = (id: number) => { const d = j.deler.find((x) => x.id === id); return !fr.fler || fr.fler.includes(id) || (d?.opphav != null && fr.fler.includes(d.opphav)); };
+  let Efler: MultiPoly;
+  const enFarge: { kode: string; geo: MultiPoly }[] = [];
+  if (!plateprint) {
+    E = j.gruppe!;
+    Efler = union(...j.deler.filter((d) => d.print && erFler(d.id)).map((d) => d.geo));
+    for (const d of j.deler.filter((x) => x.print && !erFler(x.id))) enFarge.push({ kode: fr.kart[d.farge.toUpperCase()], geo: d.geo });
+    iE = L.lag.map((l: any) => ({ hex: nokkel(l), flate: snitt(l.flate, E) })).filter((l: any) => l.flate.length);
+  } else {
+    const pq = p.plasseringer.filter((q) => q.del >= 0 && j.deler.find((d) => d.id === q.del)?.print);
+    E = union(...pq.map((q) => q.geo));
+    Efler = union(...pq.filter((q) => erFler(q.del)).map((q) => q.geo));
+    for (const q of pq.filter((x) => !erFler(x.del))) { const d = j.deler.find((x) => x.id === q.del)!; enFarge.push({ kode: fr.kart[d.farge.toUpperCase()], geo: q.geo }); }
+    const paa = (mp: MultiPoly, q: (typeof pq)[number]) => flytt(roter(mp, q.vinkel), q.dx, q.dy);
+    iE = L.lag.map((l: any) => ({ hex: nokkel(l), flate: union(...pq.map((q) => {
+      const d = j.deler.find((x) => x.id === q.del)!; const del = snitt(l.flate, d.geo);
+      return del.length ? paa(del, q) : [];
+    })) })).filter((l: any) => l.flate.length);
+  }
   // utfallende bare ut over fresebanen. Fresebanen er forenklet og lukket, saa den ligger ikke eksakt paa
   // fargegrensene: det som stikker ut mellom dem er tynne flak, og de tas bort med en aapning paa 0,3 mm
   const aapne = (X: any) => { try { return X.length ? buffer(buffer(X, -0.3), 0.3) : X; } catch { return X; } };
@@ -363,22 +387,25 @@ export async function byggFolieReg(b: FresBestilling, j: FresJobb, plateNr: numb
     if (inn.length) N = union(N, ...inn);
   } catch { /* som tegnet */ }
   const felt = rekt(tx0, ty0, tx1, ty1);
-  const hull = union(...j.merkerLokalt.map(([x, y]) => sirkel(x, y, FRES_GEO.regR)));
+  const hull = union(...merker.map(([x, y]) => sirkel(x, y, FRES_GEO.regR)));
   // bunnfolien dekker bare elementene (med utfallende) og en lapp rundt hvert regmerke, ikke hele feltet
   // (Eirik 11.12.2026: «feltet trenger jo ikke dekke mer enn det dette gjør»). Lappen trengs: uten folie rundt
   // hullet ser fresen bare platen, og da finnes ikke merket.
   // hullene i elementet freses ut og er kapp: folien går over dem, så de ikke må lukes
-  const Ehel = union(...E.map((pg) => [pg[0]] as Pt[][]));
+  const hel = (mp: MultiPoly) => union(...mp.map((pg) => [pg[0]] as Pt[][]));
+  const Ehel = hel(Efler);
+  // elementer i én farge: folien i sin egen kode over hele elementet, hullene (punsene) fylt, de freses ut
+  const enHel = (kode: string) => { const g = enFarge.filter((x) => x.kode === kode).map((x) => hel(x.geo)); return g.length ? buffer(union(...g), FRES_GEO.bleed) : []; };
   const lapp = FRES_GEO.regR + REG_LAPP_MM;
-  const lapper = union(...j.merkerLokalt.map(([x, y]) => rekt(x - lapp, y - lapp, x + lapp, y + lapp)));
+  const lapper = union(...merker.map(([x, y]) => rekt(x - lapp, y - lapp, x + lapp, y + lapp)));
   const hexAv = (kode: string) => Object.keys(fr.kart).find((h) => fr.kart[h] === kode) ?? "#808080";
   const ut2: { kode: string; data: Uint8Array; m2: number }[] = [];
   let alle = "";   // samlet: hele feltet slik det blir, til produksjonsskissen
   for (const kode of fr.koder) {
     const bunn = kode === fr.bunn;
     const form0 = bunn
-      ? diff(snitt(union(buffer(Ehel, FRES_GEO.bleed), lapper), felt), ut(N), hull, p.felt ?? [])
-      : snitt(ut(union(...iE.filter((l: any) => fr.kart[l.hex] === kode).map((l: any) => l.flate))), felt);
+      ? diff(snitt(union(buffer(Ehel, FRES_GEO.bleed), ut(union(...iE.filter((l: any) => fr.kart[l.hex] === kode).map((l: any) => l.flate))), enHel(kode), lapper), felt), ut(N), hull, p.felt ?? [])
+      : snitt(union(ut(union(...iE.filter((l: any) => fr.kart[l.hex] === kode).map((l: any) => l.flate))), enHel(kode)), felt);
     // nullbrede ringer fra unionen (langs skaftet paa 400428) skjæres ellers som tynne streker
     const form = rensRinger(form0);
     if (!form.length || arealMp(form) < 1) continue;
@@ -412,7 +439,7 @@ export async function byggFolieReg(b: FresBestilling, j: FresJobb, plateNr: numb
     if (samlet) continue;
     // kiss: bunnfolien langs feltet og hullene; fargene oppå langs formen og regmerkene (til innpassing)
     s += `/OC /Lkiss BDC\nq ${mmCm}\n/CSc CS 1 SCN ${lw} w 1 j 1 J\n${ringOps(form)}S\n`;
-    if (!bunn) s += j.merkerLokalt.map(([x, y]) => sirkelOps(x, y, FRES_GEO.regR)).join("") + "S\n";
+    if (!bunn) s += merker.map(([x, y]) => sirkelOps(x, y, FRES_GEO.regR)).join("") + "S\n";
     s += re([rx0 - G.boksKiss, ry0 - G.boksKiss, rx1 + G.boksKiss, ry1 + G.boksKiss]);
     for (const r of regBoks) s += re(r);
     s += `Q\nEMC\n/OC /Lthru BDC\nq ${mmCm}\n/CSt CS 1 SCN ${lw} w 0 j\n${re([rx0, ry0, rx1, ry1])}Q\nEMC\n`;
@@ -534,7 +561,7 @@ export async function byggFresFiler(b: FresBestilling, j: FresJobb): Promise<Fre
     const prosess = p.felt?.length ? "Print+kiss+thru" : "Print+thru";
     const del = printGr.length > 1 ? ` del ${n + 1} av ${printGr.length}` : "";
     const [tx0, ty0, tx1, ty1] = j.modus === "plateprint" ? p.thru! : j.thru!;
-    if (j.folieReg && j.modus === "gruppe") {
+    if (j.folieReg) {
       for (const x of await byggFolieReg(b, j, i))
         filer.push({ navn: `${navn} Kiss+thru ${x.kode}${del} ${g.length} stk 100%.pdf`, data: x.data,
           beskrivelse: `${x.kode === j.folieReg.bunn ? "Bunnfolie over feltet, regmerkene skåret negativt ut" : "Folie oppå bunnfolien, legges med regmerkehullene over hverandre"}, ${(tx1 - tx0).toFixed(0)} x ${(ty1 - ty0).toFixed(0)} mm. Legges på før fresing` });

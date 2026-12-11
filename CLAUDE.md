@@ -937,6 +937,10 @@ eksakte. Arket er som en vanlig utskåret logo (Eirik 11.12.2026): feltet skjær
 `pakk.ts`). Folien legges på før fresing. Prises som folie per kode på feltet (1260-rullen som platekapp), ingen
 print. Alt i én farge i samme fil (Eirik 11.12.2026): elementer i én farge med en kode som også er i folien med
 regmerker (Målarmeister på 400428), går inn i samme oppsett (`enGruppe`) i stedet for å få sitt eget felt.
+Bunnfolien dekker bare elementene med flere farger (`fler`); elementer i én farge som er tatt inn
+dekkes av sin egen kode, med punsene fylt (de freses ut), aldri av bunnfolien under (Byggoppdrag: de grå
+bokstavene i 010 fikk ellers sort under seg). Flere stk (11.12.2026): plateprint gir ett folieoppsett per
+plate i platens ramme, fargene flyttet dit hvert element ligger.
 Gjelder bare når alt får ett oppsett og ingenting annet printes; ellers lagvis etter fresingen som før,
 med advarsel. `test/foliefarge.ts` vokter dette.
 

@@ -45,8 +45,9 @@ import { prisSkilt, lagSkiltFiler, skiltFarger, produksjonskode } from "../src/s
     sjekk(fa.some((x) => x.hex === "#000000"), `den sorte kanten er en egen farge (${fa.map((x) => x.hex).join(", ")})`);
     const r2: any = await lagSkiltFiler({ ...base, pdf: bp, breddeMm: 6200, print: false, farger: { ...fb, "#000000": Fo("751-070G") }, ordrenr: "400422" });
     const lagN = r2.filer.map((x: any) => x.navn).filter((n: string) => /Kiss/.test(n));
-    sjekk(lagN.some((n: string) => /751-068G/.test(n)) && lagN.some((n: string) => /751-010G/.test(n)) && !lagN.some((n: string) => /751-070G/.test(n)), `grønt og hvit B oppå, sort som felt (${lagN.join(" | ")})`);
-    sjekk(r2.pris.linjer.some((l: any) => /lagvis/.test(l.navn) && l.inn > 0), "lagfilene er priset med komponentvarens pris");
+    // fra 11.12.2026: folie med regmerker også på flere plater: sort bunnfolie, grønt og hvit B oppå, lagt på før fresing
+    sjekk(lagN.some((n: string) => /Kiss\+thru 751-070G/.test(n)) && lagN.some((n: string) => /751-068G/.test(n)) && lagN.some((n: string) => /751-010G/.test(n)), `sort bunnfolie, grønt og hvit B oppå (${lagN.join(" | ")})`);
+    sjekk(r2.pris.linjer.some((l: any) => /Folie med regmerker 751-068G/.test(l.navn) && l.inn > 0), "foliefilene er priset med komponentvarens pris");
   }
   // Hardanger Målarmeister (Eirik 10.12.2026): HM og penselstrøket nærmere enn klaringen er ett element, og
   // oransje folie med HM negativt ut gir en lagfil, ikke bare sort plate
@@ -72,6 +73,10 @@ import { prisSkilt, lagSkiltFiler, skiltFarger, produksjonskode } from "../src/s
     const ph: any = await prisSkilt({ ...base, pdf: hp, breddeMm: 1500, plate: plS, print: false, farger: fh, ordrenr: "400428" });
     const lin = JSON.stringify(ph);
     sjekk(/Folie med regmerker 751-034G/.test(lin) && !/Print 3165/.test(lin), "prisen har folie med regmerker, ikke print");
+    // flere stk (11.12.2026): ett folieoppsett med regmerker per plate, ikke lagvis etter fresing
+    const r2: any = await lagSkiltFiler({ ...base, pdf: hp, breddeMm: 1500, plate: plS, print: false, farger: fh, ordrenr: "400428", antall: 2 });
+    const k2 = r2.filer.filter((x: any) => /Kiss\+thru 751-034G/.test(x.navn));
+    sjekk(k2.length >= 1 && k2.every((x: any) => /negativt ut/.test(x.beskrivelse)) && !(r2.advarsler ?? []).some((a: string) => /lagvis/.test(a)), `2 stk: folie med regmerker (${r2.filer.map((x: any) => x.navn).join(" | ")})`);
     // alt i en farge i samme fil (Eirik 11.12.2026): Målarmeister i samme foliefil som HM, ikke et eget felt
     sjekk(!/Folie over platen 751-034G/.test(lin) && rh.filer.filter((x: any) => /751-034G/.test(x.navn) && !/ Fres /.test(x.navn)).length === 1, "oransje i én fil, ingen egne felt");
   }
