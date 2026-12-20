@@ -20,7 +20,7 @@ export function produksjonskode(kode: string): string {
 export interface SkiltKilder {
   /** pris_config.skilt på 140300 Utfrest skilt (felles for 140100 og 140300) */
   oppsett: Record<string, any> | null | undefined;
-  /** timeprisen produksjonen regnes med (høyeste av 860100 og 860300, som plateskilt-operasjonene) */
+  /** timeprisen produksjonen regnes med (produksjonstimeprisen 860300, fra 19.12.2026) */
   timepris: number;
   /** overheadfaktoren fra økonomiinnstillingene, bare til DG */
   overhead: number;
@@ -103,7 +103,7 @@ export function skiltSatser(k: SkiltKilder): { satser: FresSatser | null; mangle
   s.folieInnprisM2 = ok(tall(o.folieInnprisM2)) ? tall(o.folieInnprisM2) : 0;   // bare innfarget folie, ikke brukt i steg 1
   s.printInnprisM2 = 0;   // utgått, innprisen regnes som i 110100
   // timepris og overhead
-  if (ok(tall(k.timepris)) && k.timepris > 0) s.arbeidTimekost = +k.timepris; else mangler.push("timepris (860100/860300)");
+  if (ok(tall(k.timepris)) && k.timepris > 0) s.arbeidTimekost = +k.timepris; else mangler.push("timepris (produksjon, 860300)");
   if (ok(tall(k.overhead)) && k.overhead > 0) s.overhead = +k.overhead; else mangler.push("overheadfaktor");
   // maskinene
   const m = (re: RegExp) => (k.maskiner ?? []).find((x) => re.test(`${x?.key ?? ""} ${x?.name ?? ""}`));

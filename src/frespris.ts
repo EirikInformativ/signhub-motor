@@ -10,7 +10,7 @@ import { fresTall } from "./fres.ts";
 export interface FresSatser {
   plateInnprisM2: number;        // komponentvaren, kr/m2
   maskinTimekost: number;        // fresen, kr/t selvkost
-  arbeidTimekost: number;        // 860100, kr/t
+  arbeidTimekost: number;        // produksjonstimepris (860300), kr/t
   paaslagPlate: number;          // 1.0 = 100 %
   paaslagRest: number;           // resten av platebredden
   paaslagMaskin: number;
@@ -58,7 +58,7 @@ export interface FresSatser {
   printMaksMm?: number;            // printbar bredde (1300)
   printInnprisM2: number;          // utgått 28.11.2026: innprisen regnes nå som i 110100 (print110100Inn)
   /** print-kalkulatoren 110100 i SignHub (calculatePrint), lest 28.11.2026: folie og laminat per m², blekk per m², og
-   *  operasjonene med oppstart + minutter per m² til høyeste timepris (860100). Regnes på HELE printjobben, så
+   *  operasjonene med oppstart + minutter per m² til produksjonstimeprisen (860300). Regnes på HELE printjobben, så
    *  oppstarten fordeles på alle m² (Eirik 28.11.2026: 100 skilt på 3 m² er 300 m² folie på én jobb). */
   print110100?: { folieM2: number; laminatM2: number; blekkM2: number; minM2: number; lamMaskinMin: number; lamManuellMin: number; lamManuellPerM2: number; lamManuellMaksLm: number; rulleOppMin: number; rulleOppPerM2: number; summaThruMin: number; summaThruPerM2: number; trapp?: [number, number][]; matK?: number; matGulv?: number };
   folieInnprisM2: number;          // innfarget folie over platen ved sarg uten print (751-010)
@@ -306,7 +306,7 @@ function prisFresMaskin(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser, opt: 
   const lopendeMin = arbeid.reduce((a, b) => a + b.min, 0);
   const arbeidMin = lopendeMin + bolkMin;
   if (bolkMin > 0) arbeid.unshift({ navn: "Oppstart (plate, fil, oppsett)", min: s.oppstartMin }, { navn: "Avslutning (rydde, avfall, pakke, kvalitetssikre)", min: avslMin });
-  linjer.push({ navn: "Arbeidstid, løpende", detalj: `${s.arbeidTimekost} kr/t (860100)`, mengde: `${r1(lopendeMin)} min`, inn: lopendeMin / 60 * s.arbeidTimekost, ut: lopendeMin / 60 * s.arbeidTimekost * (1 + s.paaslagArbeid), type: "arbeid" });
+  linjer.push({ navn: "Arbeidstid, løpende", detalj: `${s.arbeidTimekost} kr/t (produksjon, 860300)`, mengde: `${r1(lopendeMin)} min`, inn: lopendeMin / 60 * s.arbeidTimekost, ut: lopendeMin / 60 * s.arbeidTimekost * (1 + s.paaslagArbeid), type: "arbeid" });
   const innpris = linjer.reduce((a, l) => a + l.inn, 0), utpris = linjer.reduce((a, l) => a + l.ut, 0);
   const innprisOverhead = innpris * s.overhead;
   return { linjer, maskinMin, arbeidMin, arbeid, innpris, utpris, innprisOverhead, dg: utpris > 0 ? (utpris - innprisOverhead) / utpris : 0, tall: t };
@@ -348,7 +348,7 @@ function prisSkilt(j: FresJobb, t: ReturnType<typeof fresTall>, linjer: PrisLinj
   if (j.avrundHaand) arbeid.push({ navn: `Avrunding av hjørner for hånd (${j.avrundHaand} per skilt, ${nSk} stk)`, min: (s.avrundOppstartMin ?? 1) + (s.avrundMinPerSkilt ?? 1) * nSk * j.avrundHaand / 4 });
   if (!opt.utenFelles) arbeid.push({ navn: "Avslutning (rydde, avfall, pakke, kvalitetssikre)", min: avslutningMin(s, nSk) });
   const arbeidMin = arbeid.reduce((a, b) => a + b.min, 0);
-  linjer.push({ navn: "Arbeidstid", detalj: `${s.arbeidTimekost} kr/t (860100)`, mengde: `${r1(arbeidMin)} min`, inn: arbeidMin / 60 * s.arbeidTimekost, ut: arbeidMin / 60 * s.arbeidTimekost * (1 + s.paaslagArbeid), type: "arbeid" });
+  linjer.push({ navn: "Arbeidstid", detalj: `${s.arbeidTimekost} kr/t (produksjon, 860300)`, mengde: `${r1(arbeidMin)} min`, inn: arbeidMin / 60 * s.arbeidTimekost, ut: arbeidMin / 60 * s.arbeidTimekost * (1 + s.paaslagArbeid), type: "arbeid" });
   const innpris = linjer.reduce((a, l) => a + l.inn, 0), utpris = linjer.reduce((a, l) => a + l.ut, 0);
   const innprisOverhead = innpris * s.overhead;
   return { linjer, maskinMin: knivMin, arbeidMin, arbeid, innpris, utpris, innprisOverhead, dg: utpris > 0 ? (utpris - innprisOverhead) / utpris : 0, tall: t };
