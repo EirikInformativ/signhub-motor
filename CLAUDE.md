@@ -141,6 +141,7 @@ Testene leser testfilene med relative stier og må kjøres fra `test/`:
     npx tsx kurvetest.ts   # fresebaner med færrest punkter, kappet eller hel plate
     npx tsx foliefarge.ts  # innfarget folie per farge på utfreste skilt: pris og filer
     npx tsx geometritest.ts # analyserFil gir omkrets per bredde, flater og hull (grunnlag for luking og skjæretid)
+    npx tsx folierull.ts   # rullbredden for innfarget folie fra komponentvaren (1520 på helfolieringsfolie)
 
 Fasit på `mf.pdf` (Martine Finsås, det vanskeligste tilfellet vi har):
 
@@ -898,7 +899,7 @@ med andel, og `farger` på `SkiltBestilling` gir valget per farge: `print`, `fol
 `prisM2`, standard Oracal 751 820200, og fargekoden, f.eks. 751-070) eller `ingen` (platens farge). Satt for
 en farge går valget foran print-bryteren. Folien prises med komponentvarens pris og `paaslagFolie` (150 %),
 og arealet regnes på 1260-rullen som platekapp: feltets lengde x hele rullbredden, med mindre resten av
-bredden er minst `restBrukMm` (500 mm) og går på lager. Folie uten fargekode blir platens farge og meldes. Fargekoden kan sendes som leverandørens artikkelnummer fra `komponentvare_farger` (E751C070, E951010); `produksjonskode` gjør den om til verkstedets kode (751-070) i filnavn og linjer.
+bredden er minst `restBrukMm` (500 mm) og går på lager. Rullbredden leses fra komponentvaren (`bredde` på folien, i meter eller mm; Eirik 21.12.2026: helfolieringsfoliene er 1520), og 1260 brukes bare når den mangler (`FOLIE_RULL_MM` i `src/fres.ts`). `test/folierull.ts` vokter dette. Folie uten fargekode blir platens farge og meldes. Fargekoden kan sendes som leverandørens artikkelnummer fra `komponentvare_farger` (E751C070, E951010); `produksjonskode` gjør den om til verkstedets kode (751-070) i filnavn og linjer.
 `standard` gir samme valg for alle farger som ikke er platens farge og ikke har eget valg, så det kan
 velges før fila er lastet opp (Eirik 04.12.2026: «inkonsekvent at print er mulig å velge før»). Går foran
 print-bryteren. `test/foliefarge.ts` vokter dette.

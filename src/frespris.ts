@@ -5,7 +5,7 @@
  * SignHub-databasen (maskiner, operasjoner, komponentvarer, volumtrapp).
  */
 import type { FresJobb } from "./fres.ts";
-import { fresTall } from "./fres.ts";
+import { fresTall, FOLIE_RULL_MM } from "./fres.ts";
 
 export interface FresSatser {
   plateInnprisM2: number;        // komponentvaren, kr/m2
@@ -154,7 +154,7 @@ export interface FresPris {
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
 type PlateP = { pass: number; mmPerS: number; bredde: number; falsMmPerS?: number };
-type Valg = { antall: number; fals: boolean; folieKoder?: Record<string, string>; foliePris?: Record<string, number> };
+type Valg = { antall: number; fals: boolean; folieKoder?: Record<string, string>; foliePris?: Record<string, number>; folieRullMm?: Record<string, number> };
 /** utenPrint: printen regnes samlet for alle delene av et delt skilt. utenFelles: oppstart og avslutning bare én gang per jobb. */
 type Opt = { utenPrint?: boolean; utenFelles?: boolean; utenDg?: boolean };
 
@@ -187,7 +187,7 @@ export function avslutningMin(s: FresSatser, skilt: number): number {
 
 function prisFresRaa(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser, opt: Opt): FresPris {
   if (j.delt) return prisDelt(j, p, valg, s);
-  const t = fresTall(j, valg.antall);
+  const t = fresTall(j, valg.antall, valg.folieRullMm ?? {});
   const linjer: PrisLinje[] = [];
   // plate: brukt lengde x full bredde, resten av bredden med lavere paaslag
   j.plater.forEach((pl, i) => {
@@ -205,14 +205,16 @@ function prisFresRaa(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser, opt: Opt
     // som platekapp paa 1260-rullen: feltets lengde x hele rullbredden, med mindre resten er brukbar (500 mm)
     // arket er feltet med thru (5 mm) og regmark-kolonner (25 mm) paa tvers og 15 mm i endene, som byggFolieReg.
     // Flere stk: ett ark per plate med folie (11.12.2026)
-    let m2 = 0, a = 0, c = 0, tvers = 0;
-    for (const t of regFelt) {
-      const [a0, c0] = [t[2] - t[0], t[3] - t[1]].sort((x, y) => x - y);
-      a = a0 + 2 * (5 + 25); c = c0 + 2 * (5 + 15); tvers = 1260 - a >= 500 ? a : 1260; m2 += (c * tvers) / 1e6;
-    }
     for (const kode of j.folieReg.koder) {
+      // rullbredden fra komponentvaren (Eirik 21.12.2026), 1260 når den mangler
+      const rull = (valg.folieRullMm?.[kode] ?? 0) > 0 ? valg.folieRullMm![kode] : FOLIE_RULL_MM;
+      let m2 = 0, a = 0, c = 0, tvers = 0;
+      for (const t of regFelt) {
+        const [a0, c0] = [t[2] - t[0], t[3] - t[1]].sort((x, y) => x - y);
+        a = a0 + 2 * (5 + 25); c = c0 + 2 * (5 + 15); tvers = rull - a >= 500 ? a : Math.max(a, rull); m2 += (c * tvers) / 1e6;
+      }
       const pk = valg.foliePris?.[kode], pris = pk ?? s.folieInnprisM2;
-      linjer.push({ navn: `Folie med regmerker ${kode}`, detalj: pris > 0 ? `${pris} kr/m² innpris, ${regFelt.length > 1 ? `${regFelt.length} ark, ` : ""}arket ${Math.round(a)} x ${Math.round(c)} mm${tvers === 1260 ? " på hele 1260-rullen" : ""}` : "MANGLER innpris for folien", mengde: `${m2.toFixed(3)} m²`, inn: m2 * pris, ut: m2 * pris * (1 + s.paaslagFolie), type: "material" });
+      linjer.push({ navn: `Folie med regmerker ${kode}`, detalj: pris > 0 ? `${pris} kr/m² innpris, ${regFelt.length > 1 ? `${regFelt.length} ark, ` : ""}arket ${Math.round(a)} x ${Math.round(c)} mm${tvers >= rull ? ` på hele ${rull}-rullen` : ""}` : "MANGLER innpris for folien", mengde: `${m2.toFixed(3)} m²`, inn: m2 * pris, ut: m2 * pris * (1 + s.paaslagFolie), type: "material" });
     }
   } else if (t.printM2 > 0 && !opt.utenPrint) linjer.push(...printLinjer(t, s));
   for (const [farge, m2f] of Object.entries(t.folieM2PerFarge ?? {}) as [string, number][]) {
@@ -221,7 +223,7 @@ function prisFresRaa(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser, opt: Opt
     // innfarget folie (Eirik 04.12.2026): komponentvarens pris, og rullbredden som på platekapp
     const pk = valg.foliePris?.[farge] ?? valg.foliePris?.[kode];
     const pris = pk ?? s.folieInnprisM2, m2 = pk != null ? (t.folieRullM2PerFarge?.[farge] ?? m2f) : m2f;
-    linjer.push({ navn: `Folie over platen ${kode}`, detalj: pris > 0 ? `${pris} kr/m² innpris${pk != null ? ", feltets lengde på 1260-rullen (rest under 500 mm tas med)" : ", sone langs platen"}` : "MANGLER innpris for folien", mengde: `${m2.toFixed(3)} m²`, inn: m2 * pris, ut: m2 * pris * (1 + s.paaslagFolie), type: "material" });
+    linjer.push({ navn: `Folie over platen ${kode}`, detalj: pris > 0 ? `${pris} kr/m² innpris${pk != null ? `, feltets lengde på ${(valg.folieRullMm?.[farge] ?? valg.folieRullMm?.[kode] ?? 0) > 0 ? (valg.folieRullMm?.[farge] ?? valg.folieRullMm?.[kode]) : FOLIE_RULL_MM}-rullen (rest under 500 mm tas med)` : ", sone langs platen"}` : "MANGLER innpris for folien", mengde: `${m2.toFixed(3)} m²`, inn: m2 * pris, ut: m2 * pris * (1 + s.paaslagFolie), type: "material" });
   }
   if (j.vei === "summa" || j.vei === "helplate") return prisSkilt(j, t, linjer, s, opt);
   return prisFresMaskin(j, p, valg, s, opt, t, linjer);
@@ -362,7 +364,7 @@ function prisDelt(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser): FresPris {
   const linjer: PrisLinje[] = [];
   const arbeid: { navn: string; min: number }[] = [];
   let maskinMin = 0, arbeidMin = 0;
-  const t = fresTall(j, valg.antall);
+  const t = fresTall(j, valg.antall, valg.folieRullMm ?? {});
   if (t.printM2 > 0) linjer.push(...printLinjer(t, s));
   j.delt!.deler.forEach((x, i) => {
     const r = prisFres(x.j, p, { ...valg, antall: Math.max(1, x.b.antall ?? 1) }, s, { utenPrint: true, utenFelles: i > 0, utenDg: true });

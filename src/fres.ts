@@ -73,6 +73,8 @@ export interface FresBestilling {
   delFolie?: Record<number, string>;
   /** innpris per m² for hver foliekode (komponentvaren), til prisen (Eirik 04.12.2026) */
   foliePris?: Record<string, number>;
+  /** rullbredde i mm for hver foliekode (komponentvarens bredde, Eirik 21.12.2026). Mangler den, regnes 1260. */
+  folieRullMm?: Record<string, number>;
   /** element med flere farger og innfarget folie: foliekode per farge (hex) som skjæres lagvis oppå,
    *  med utskåret folie-motoren (Eirik 27.11.2026, Byggoppdrag) */
   /** per element: farge -> foliekode, eller "negativt" (skjæres ut av alle lagene under) */
@@ -1365,10 +1367,13 @@ export async function planleggEtSett(b: FresBestilling & { flereStk?: boolean },
 }
 
 /** Fresetall til prisen: per plate og samlet. */
-export function fresTall(j: FresJobb, antall: number): any {
+/** standard rullbredde for innfarget folie når komponentvaren ikke oppgir bredde */
+export const FOLIE_RULL_MM = 1260;
+
+export function fresTall(j: FresJobb, antall: number, rullMm: Record<string, number> = {}): any {
   // delt plateskilt: summen av delene, hver med sitt eget antall
   if (j.delt) {
-    const t = j.delt.deler.map((x) => fresTall(x.j, Math.max(1, x.b.antall ?? 1)));
+    const t = j.delt.deler.map((x) => fresTall(x.j, Math.max(1, x.b.antall ?? 1), rullMm));
     const sum = (k: string) => t.reduce((a, x) => a + (x[k] ?? 0), 0);
     const omkrets = sum("omkretsM"), areal = sum("arealM2");
     return {
@@ -1398,9 +1403,10 @@ export function fresTall(j: FresJobb, antall: number): any {
   const folieAreal = Object.values(folie).reduce((a2, c2) => a2 + c2, 0) * 1e6;
   // folien kjoepes paa rull (Eirik 04.12.2026: «rullbredde er 1260 mm, samme prinsipp som på platekapp»): feltets
   // lengde x hele rullbredden, med mindre resten av bredden er minst restBrukMm og gaar paa lager
-  const RULL = 1260;
+  // rullbredden leses fra komponentvaren (Eirik 21.12.2026: helfolieringsfoliene er 1520); 1260 når den mangler
   const folieRull: Record<string, number> = {};
   for (const p of j.plater) for (const z of p.soner ?? []) {
+    const RULL = rullMm[z.farge] > 0 ? rullMm[z.farge] : FOLIE_RULL_MM;
     const a = z.x1 - z.x0, c = z.y1 - z.y0, w = Math.min(a, c) <= RULL ? Math.min(a, c) : Math.max(a, c), l = w === Math.min(a, c) ? Math.max(a, c) : Math.min(a, c);
     const bredde = RULL - w >= FRES_GEO.restBrukMm ? w : Math.max(w, RULL);
     folieRull[z.farge] = (folieRull[z.farge] ?? 0) + l * bredde / 1e6;

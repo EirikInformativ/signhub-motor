@@ -53,10 +53,10 @@ export interface SkiltBestilling {
   /** utfrest, farge for farge (Eirik 04.12.2026): print, innfarget folie eller platens farge. Nøkkel er fargens hex
    *  fra skiltFarger(). Satt for en farge, går valget foran print-bryteren. Folie: komponentvaren (varenr og
    *  pris_per_m2, standard Oracal 751) og fargekoden som står i filnavnet og arbeidsrekkefølgen (751-010). */
-  farger?: Record<string, { valg: "print" | "folie" | "ingen"; folie?: { varenr?: string; kode: string; prisM2: number } }>;
+  farger?: Record<string, { valg: "print" | "folie" | "ingen"; folie?: { varenr?: string; kode: string; prisM2: number; bredde?: number } }>;
   /** utfrest: standardvalget for alle farger som ikke er platens farge og ikke har eget valg i `farger`
    *  (Eirik 04.12.2026: valget skal kunne gjøres før fila er lastet opp, som print). Går foran print-bryteren. */
-  standard?: { valg: "print" | "folie" | "ingen"; folie?: { varenr?: string; kode: string; prisM2: number } };
+  standard?: { valg: "print" | "folie" | "ingen"; folie?: { varenr?: string; kode: string; prisM2: number; bredde?: number } };
   hull?: { antall: number; type: "skrue" | "avstand" };
   radius?: number;
   bukk?: { antall: 1 | 2; akse: "topp-bunn" | "venstre-hoyre"; mm: number };
@@ -204,7 +204,7 @@ async function planleggValgt(x: SkiltBestilling): Promise<Plan | { mangler: stri
   if ("mangler" in p2) { if (p1) return p1; throw feil1; }
   if (!p1) return p2;
   const P1 = p1 as Plan, ant = P1.b.antall ?? 1;
-  const r1 = prisFres(P1.j, P1.plate, { antall: ant, fals: !!x.fals, foliePris: (P1.b as any).foliePris }, P1.satser), r2 = prisFres(p2.j, p2.plate, { antall: ant, fals: !!x.fals, foliePris: (p2.b as any).foliePris }, p2.satser);
+  const r1 = prisFres(P1.j, P1.plate, { antall: ant, fals: !!x.fals, foliePris: (P1.b as any).foliePris, folieRullMm: (P1.b as any).folieRullMm }, P1.satser), r2 = prisFres(p2.j, p2.plate, { antall: ant, fals: !!x.fals, foliePris: (p2.b as any).foliePris, folieRullMm: (p2.b as any).folieRullMm }, p2.satser);
   return r1.utpris > r2.utpris * (1 + HEL_PLATE_VED_TILLEGG) ? p2 : P1;
 }
 
@@ -246,14 +246,17 @@ async function planlegg2(x: SkiltBestilling, hel = false): Promise<Plan | { mang
     }
     const delValg: Record<number, "print" | "folie" | "ingen"> = {};
     const delFolie: Record<number, string> = {};
-    const folieKoder: Record<string, string> = {}, foliePris: Record<string, number> = {};
+    const folieKoder: Record<string, string> = {}, foliePris: Record<string, number> = {}, folieRullMm: Record<string, number> = {};
     const delLagFolie: Record<number, Record<string, string>> = {};
     const delFolieReg: Record<number, Record<string, string>> = {};
     const valgFor = (hex: string, somPl: boolean) => (x.farger ? Object.entries(x.farger).find(([h]) => h.toLowerCase() === String(hex).toLowerCase())?.[1] : undefined)
       ?? (x.standard && !somPl ? x.standard : undefined);
-    const taKode = (hex: string, f: { kode: string; prisM2: number }) => {
+    const taKode = (hex: string, f: { kode: string; prisM2: number; bredde?: number }) => {
       const kode = produksjonskode(f.kode); folieKoder[kode] = kode;
       if (f.prisM2 > 0) foliePris[kode] = f.prisM2; else advarsler.push(`Folien ${kode} mangler innpris i komponentvarene.`);
+      // rullbredden fra komponentvaren (Eirik 21.12.2026): komponentvarene har bredde i meter (1,52), godtar også mm
+      const br = Number(f.bredde);
+      if (br > 0) folieRullMm[kode] = Math.round(br < 10 ? br * 1000 : br);
       void hex; return kode;
     };
     for (const g of L.grupper) for (const id of g.deler) {
@@ -299,8 +302,8 @@ async function planlegg2(x: SkiltBestilling, hel = false): Promise<Plan | { mang
       delValg[id] = somPlate ? "ingen" : x.print ? "print" : "ingen";
       if (!somPlate && !x.print) advarsler.push("Logoen har farger som ikke er platens farge, og print er av. De delene blir platens farge.");
     }
-    b = { ...felles, pdf, delValg, ...(Object.keys(delFolie).length || Object.keys(delLagFolie).length ? { delFolie, folieKoder, foliePris } : {}),
-      ...(Object.keys(delLagFolie).length ? { delLagFolie } : {}), ...(Object.keys(delFolieReg).length ? { delFolieReg, folieKoder, foliePris } : {}) };
+    b = { ...felles, pdf, delValg, ...(Object.keys(delFolie).length || Object.keys(delLagFolie).length ? { delFolie, folieKoder, foliePris, folieRullMm } : {}),
+      ...(Object.keys(delLagFolie).length ? { delLagFolie } : {}), ...(Object.keys(delFolieReg).length ? { delFolieReg, folieKoder, foliePris, folieRullMm } : {}) };
     // Fyller det som synes bare en liten del av tegneflaten, er resten baner uten fyll og strek
     // (Innovex 310562, 02.12.2026: INNOVEX lå bare som usynlige baner, bare ikonet kom med og ble 6200 mm bredt)
     let usynlig = "";
@@ -325,7 +328,7 @@ export async function prisSkilt(x: SkiltBestilling): Promise<SkiltPris> {
     const p = await planleggValgt(x);
     if ("mangler" in p) return tom(p.mangler);
     const antall = p.b.antall ?? 1;
-    const r = prisFres(p.j, p.plate, { antall, fals: !!x.fals, folieKoder: (p.b as any).folieKoder, foliePris: (p.b as any).foliePris }, p.satser);
+    const r = prisFres(p.j, p.plate, { antall, fals: !!x.fals, folieKoder: (p.b as any).folieKoder, foliePris: (p.b as any).foliePris, folieRullMm: (p.b as any).folieRullMm }, p.satser);
     return { ok: true, mangler: [], advarsler: [...p.advarsler, ...((p.j as any).advarsler ?? [])],
       utpris: r.utpris, innpris: r.innpris, innprisOverhead: r.innprisOverhead, dg: r.dg,
       utprisPerStk: r.utpris / antall, innprisPerStk: r.innpris / antall,
