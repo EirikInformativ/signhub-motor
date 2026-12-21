@@ -33,6 +33,11 @@ brekker appen, og da må Lovable-siden endres i samme slengen.
     forhandsvis(pdf, farger?, valg?): Promise<Forhandsvisning>
     lastBilder(): Promise<{ disclaimer, vannmerke }>
 
+`analyserFil` gir også `geometri` (totalt og per farge): `omkretsPerBredde`, `flater`, `hull` og
+`arealPerBredde2`, målt i logoens egen bredde. Ganget med ferdig bredde gir det omkrets i mm uten å
+kjøre jobben, til luking og skjæretid i kalkulatorene (Eirik 21.12.2026). Feltet er nytt og
+additivt; appen trenger ikke endres.
+
 I tillegg eksporteres `STD_GEO`, `MIN_DETALJ`, `ADVAR_DETALJ`, `DISCLAIMER`,
 `VANNMERKE`, `VERSJON` og `USTEMPLET`. Full typedefinisjon i
 `src/motor.d.ts`.
@@ -135,6 +140,7 @@ Testene leser testfilene med relative stier og må kjøres fra `test/`:
     npx tsx skilttest.ts   # skiltinngangen for SignHub: samme pris som skiltkalkulatoren
     npx tsx kurvetest.ts   # fresebaner med færrest punkter, kappet eller hel plate
     npx tsx foliefarge.ts  # innfarget folie per farge på utfreste skilt: pris og filer
+    npx tsx geometritest.ts # analyserFil gir omkrets per bredde, flater og hull (grunnlag for luking og skjæretid)
 
 Fasit på `mf.pdf` (Martine Finsås, det vanskeligste tilfellet vi har):
 

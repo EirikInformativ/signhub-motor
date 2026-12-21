@@ -176,10 +176,20 @@ export interface JobbResultat {
   advarsler: string[];
 }
 
+/** Skjaere- og lukemaal, uavhengig av stoerrelsen. omkretsPerBredde x bredde i mm = omkrets i mm. */
+export interface FilGeometri {
+  omkretsPerBredde: number;
+  flater: number;
+  hull: number;
+  arealPerBredde2: number;
+}
+
 export interface FilFarge {
   hex: string;
   /** andel av motivets areal, 0 til 1 */
   andel: number;
+  hvit?: boolean;
+  geometri: FilGeometri;
 }
 
 export interface FilAnalyse {
@@ -188,6 +198,8 @@ export interface FilAnalyse {
   levendeTekst: boolean;
   /** hoyde delt pa bredde, sa skjemaet kan regne ut det andre malet */
   formatforhold: number;
+  /** alle fargene sett under ett */
+  geometri: FilGeometri;
 }
 
 /**

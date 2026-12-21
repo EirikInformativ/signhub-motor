@@ -280,6 +280,8 @@ export interface FilFarge {
   hex: string;
   /** andel av motivets areal, 0 til 1 */
   andel: number;
+  /** skjaere- og lukemaal for denne fargen, se FilGeometri */
+  geometri: FilGeometri;
   /**
    * Hvitt er tvetydig: det kan vaere hvit folie, og det kan vaere et utsnitt
    * der underlaget skal vises. Skjemaet bor sette hvite rader til
@@ -289,11 +291,30 @@ export interface FilFarge {
   hvit: boolean;
 }
 
+/**
+ * Maal for skjaering og luking, uavhengig av stoerrelsen logoen lages i
+ * (Eirik 21.12.2026: «luking maa beregnes etter O/A og antall elementer»).
+ * Ganger man med bredden i mm, faar man omkretsen i mm for ett eksemplar.
+ * Antall flater og hull er det samme i alle stoerrelser.
+ */
+export interface FilGeometri {
+  /** samlet konturlengde (ytre og hull) delt paa motivets bredde */
+  omkretsPerBredde: number;
+  /** antall frittstaaende flater som skal skjaeres og lukes */
+  flater: number;
+  /** antall hull i flatene (innmaten i o, a, e ...) */
+  hull: number;
+  /** dekket areal delt paa bredde i annen, saa areal = andel * bredde^2 */
+  arealPerBredde2: number;
+}
+
 export interface FilAnalyse {
   farger: FilFarge[];
   levendeTekst: boolean;
   /** hoyde delt pa bredde, sa skjemaet kan regne det andre malet */
   formatforhold: number;
+  /** alle fargene sett under ett, hver farge skjaeres for seg */
+  geometri: FilGeometri;
 }
 
 /**
@@ -303,10 +324,24 @@ export interface FilAnalyse {
 export async function analyserFil(pdf: Uint8Array): Promise<FilAnalyse> {
   const g = await hentGeometriPerFarge(pdf, 1.0);
   const b = g.bbox[2] - g.bbox[0];
+  const geo = (mp: MultiPoly): FilGeometri => ({
+    omkretsPerBredde: b > 0 ? omkrets(mp) / b : 0,
+    flater: mp.length,
+    hull: antallHull(mp),
+    arealPerBredde2: b > 0 ? areal(mp) / (b * b) : 0,
+  });
+  const farger = g.lag.map((l) => ({ hex: l.hex, andel: l.andel, hvit: l.hvit, geometri: geo(l.flate) }));
+  const sum = farger.reduce((a, f) => ({
+    omkretsPerBredde: a.omkretsPerBredde + f.geometri.omkretsPerBredde,
+    flater: a.flater + f.geometri.flater,
+    hull: a.hull + f.geometri.hull,
+    arealPerBredde2: a.arealPerBredde2 + f.geometri.arealPerBredde2,
+  }), { omkretsPerBredde: 0, flater: 0, hull: 0, arealPerBredde2: 0 });
   return {
-    farger: g.lag.map((l) => ({ hex: l.hex, andel: l.andel, hvit: l.hvit })),
+    farger,
     levendeTekst: g.levendeTekst,
     formatforhold: b > 0 ? (g.bbox[3] - g.bbox[1]) / b : 1,
+    geometri: sum,
   };
 }
 
