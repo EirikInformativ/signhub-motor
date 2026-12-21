@@ -111,9 +111,13 @@ export function skiltSatser(k: SkiltKilder): { satser: FresSatser | null; mangle
     const sum = [x?.leasing_per_aar, x?.avskrivning_per_aar, x?.forsikring_per_aar, x?.vedlikehold_per_aar, x?.strom_andel_kr_per_aar].map(tall).filter(ok).reduce((a, b) => a + b, 0);
     const h = tall(x?.forventet_driftstimer_per_aar); return sum > 0 && h > 0 ? sum / h : NaN; };
   const fres = m(/multicam|fres/i), summa = m(/summa/i), colorado = m(/colorado/i);
-  if (ok(tk(fres))) s.maskinTimekost = tk(fres); else mangler.push("maskinkost for fresen (MultiCam under Maskiner)");
-  if (ok(tk(summa))) s.summaTimekost = tk(summa); else mangler.push("maskinkost for Summa");
-  const cm2 = tall(colorado?.maskin_kost_per_m2);
+  // strategisk kost (Eirik 21.12.2026): kost_sats er kost i innprisen, prisfaktor gjor utprisen uendret og lar den folge kosten
+  const kost = (x: any) => { const v = tall(x?.kost_sats); return ok(v) && v > 0 ? v : NaN; };
+  if (ok(kost(fres))) { s.maskinTimekost = kost(fres); const f = tall(fres?.prisfaktor); s.maskinPrisfaktor = ok(f) && f >= 0 ? f : 1; }
+  else if (ok(tk(fres))) s.maskinTimekost = tk(fres); else mangler.push("maskinkost for fresen (MultiCam under Maskiner)");
+  if (ok(kost(summa))) s.summaTimekost = kost(summa);
+  else if (ok(tk(summa))) s.summaTimekost = tk(summa); else mangler.push("maskinkost for Summa");
+  const cm2 = ok(kost(colorado)) ? kost(colorado) : tall(colorado?.maskin_kost_per_m2);
   if (ok(cm2)) s.coloradoKrPerM2 = cm2; else { const t = tk(colorado), kap = tall(colorado?.kapasitet_m2_per_time); if (ok(t) && kap > 0) s.coloradoKrPerM2 = t / kap; else mangler.push("maskinkost per m² for Colorado"); }
   // operasjonene for hånd (samme som plateskilt-operasjonene)
   const ops = k.operasjoner ?? [];

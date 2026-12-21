@@ -63,6 +63,17 @@ async function main() {
   const f = prisFres(j, PVCp as any, { antall: 2, fals: false }, { ...STD_SATSER, plateInnprisM2: 251.04 });
   sjekk(r.ok && Math.abs(r.utpris - f.utpris) < 0.5, `utfrest logo 600 mm x 2: ${r.utpris.toFixed(0)} mot kalkulatoren ${f.utpris.toFixed(0)}`);
 
+  // strategisk kost (Eirik 21.12.2026): kost 500 kr/t i innprisen, prisfaktor 404/500 gir samme utpris
+  {
+    const mk = kilder.maskiner!.map((m: any) => m.key === "multicam-3304" ? { ...m, kost_sats: 500, prisfaktor: 404 / 500 } : m);
+    const k2 = await prisSkilt({ type: "utfrest", pdf: logo, breddeMm: 600, antall: 2, plate: PVC, print: false, kilder: { ...kilder, maskiner: mk } as any });
+    sjekk(k2.ok && Math.abs(k2.utpris - r.utpris) < 0.01, `strategisk kost: utpris uendret (${k2.utpris.toFixed(2)} mot ${r.utpris.toFixed(2)})`);
+    sjekk(k2.ok && k2.innpris > r.innpris, `strategisk kost: innpris opp (${k2.innpris.toFixed(0)} mot ${r.innpris.toFixed(0)})`);
+    const mk2 = mk.map((m: any) => m.key === "multicam-3304" ? { ...m, kost_sats: 550 } : m);
+    const k3 = await prisSkilt({ type: "utfrest", pdf: logo, breddeMm: 600, antall: 2, plate: PVC, print: false, kilder: { ...kilder, maskiner: mk2 } as any });
+    sjekk(k3.ok && k3.utpris > k2.utpris, `strategisk kost: høyere kost gir høyere utpris (${k3.utpris.toFixed(0)} mot ${k2.utpris.toFixed(0)})`);
+  }
+
   // ulåst høyde (Eirik 01.12.2026): samme høyde som logoen gir samme pris, høyere høyde strekker motivet
   {
     const naturlig = L.hoyde * 600 / 1000;

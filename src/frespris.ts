@@ -9,7 +9,9 @@ import { fresTall } from "./fres.ts";
 
 export interface FresSatser {
   plateInnprisM2: number;        // komponentvaren, kr/m2
-  maskinTimekost: number;        // fresen, kr/t selvkost
+  maskinTimekost: number;        // fresen, kr/t selvkost (kost i innprisen)
+  /** utpris for maskintid = kost x prisfaktor x (1 + paaslagMaskin). Satt slik at utprisen var uendret da kost ble innfort (Eirik 21.12.2026); oker kosten, oker utprisen likt. Mangler den: 1 */
+  maskinPrisfaktor?: number;
   arbeidTimekost: number;        // produksjonstimepris (860300), kr/t
   paaslagPlate: number;          // 1.0 = 100 %
   paaslagRest: number;           // resten av platebredden
@@ -276,9 +278,9 @@ function prisFresMaskin(j: FresJobb, p: PlateP, valg: Valg, s: FresSatser, opt: 
   const senkBaner = t.baner + t.kappBaner + (valg.fals ? t.utvBaner : 0);
   const senkMin = senkBaner * senkS / 60;
   const maskinMin = fresMin + falsMin + senkMin;
-  linjer.push({ navn: "Maskintid fres", detalj: `${t.omkretsM.toFixed(2)} m${t.kappM ? ` + kapp ${t.kappM.toFixed(2)} m` : ""} x ${p.pass} pass / ${p.mmPerS} mm/s`, mengde: `${r1(fresMin)} min`, inn: fresMin / 60 * s.maskinTimekost, ut: fresMin / 60 * s.maskinTimekost * (1 + s.paaslagMaskin), type: "maskin" });
-  linjer.push({ navn: "Maskintid nedsenking", detalj: `${senkBaner} baner x ${s.senkMm} mm / ${s.senkMmPerS} mm/s`, mengde: `${r1(senkMin)} min`, inn: senkMin / 60 * s.maskinTimekost, ut: senkMin / 60 * s.maskinTimekost * (1 + s.paaslagMaskin), type: "maskin" });
-  if (valg.fals) linjer.push({ navn: "Maskintid fals", detalj: `${t.utvendigM.toFixed(2)} m / ${falsV} mm/s, 18 000 rpm`, mengde: `${r1(falsMin)} min`, inn: falsMin / 60 * s.maskinTimekost, ut: falsMin / 60 * s.maskinTimekost * (1 + s.paaslagMaskin), type: "maskin" });
+  linjer.push({ navn: "Maskintid fres", detalj: `${t.omkretsM.toFixed(2)} m${t.kappM ? ` + kapp ${t.kappM.toFixed(2)} m` : ""} x ${p.pass} pass / ${p.mmPerS} mm/s`, mengde: `${r1(fresMin)} min`, inn: fresMin / 60 * s.maskinTimekost, ut: fresMin / 60 * s.maskinTimekost * (s.maskinPrisfaktor ?? 1) * (1 + s.paaslagMaskin), type: "maskin" });
+  linjer.push({ navn: "Maskintid nedsenking", detalj: `${senkBaner} baner x ${s.senkMm} mm / ${s.senkMmPerS} mm/s`, mengde: `${r1(senkMin)} min`, inn: senkMin / 60 * s.maskinTimekost, ut: senkMin / 60 * s.maskinTimekost * (s.maskinPrisfaktor ?? 1) * (1 + s.paaslagMaskin), type: "maskin" });
+  if (valg.fals) linjer.push({ navn: "Maskintid fals", detalj: `${t.utvendigM.toFixed(2)} m / ${falsV} mm/s, 18 000 rpm`, mengde: `${r1(falsMin)} min`, inn: falsMin / 60 * s.maskinTimekost, ut: falsMin / 60 * s.maskinTimekost * (s.maskinPrisfaktor ?? 1) * (1 + s.paaslagMaskin), type: "maskin" });
   // lagvis folie oppå elementer med flere farger (utskåret folie-motoren)
   if (j.lag) {
     const m2 = j.lag.ark.reduce((a, k) => a + (k.breddeMm * k.lengdeMm) / 1e6, 0);
